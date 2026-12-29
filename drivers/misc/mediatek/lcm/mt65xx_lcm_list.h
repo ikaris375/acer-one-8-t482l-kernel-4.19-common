@@ -10,6 +10,7 @@
 #include <lcm_drv.h>
 
 extern struct LCM_DRIVER jd9365_dy080018_iwxim31a_a1_wxga_boe8_lcm_drv;
+extern struct LCM_DRIVER acer_t482l_ili9881_lcm_drv;
 
 #if defined(CONFIG_MACH_MT6739)//for MT8765 lcm config
 extern struct LCM_DRIVER gs717I_xhd_jd9365da_boe_wxga_ips_8_lcm_drv;

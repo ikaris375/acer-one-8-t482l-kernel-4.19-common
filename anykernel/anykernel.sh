@@ -4,7 +4,7 @@
 
 ### AnyKernel setup
 properties() { '
-kernel.string=Astryx-Beta Kernel (Linux 4.19.325) for Acer One 8 T4-82L
+kernel.string=Acer T482L Common Kernel (Linux 4.19.325)
 do.devicecheck=1
 do.modules=0
 do.systemless=1
@@ -14,14 +14,14 @@ device.name1=t482l
 device.name2=AcerOne8T4-82L
 device.name3=AcerOne8T4-82Lxiii
 device.name4=tb8766p1_64_bsp
-supported.versions=12 - 15
+supported.versions=10 - 16
 supported.patchlevels=
 supported.vendorpatchlevels=
 '; }
 
 ### AnyKernel install
 BLOCK=/dev/block/by-name/boot;
-IS_SLOT_DEVICE=1;
+IS_SLOT_DEVICE=auto;
 RAMDISK_COMPRESSION=auto;
 PATCH_VBMETA_FLAG=0;
 NO_MAGISK_CHECK=1;
