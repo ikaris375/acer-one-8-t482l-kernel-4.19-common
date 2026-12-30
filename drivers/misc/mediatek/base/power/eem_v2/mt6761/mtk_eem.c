@@ -3001,6 +3001,8 @@ unsigned int get_efuse_status(void)
 static int __init eem_init(void)
 {
 	int err = 0;
+
+	return 0;
 #ifdef DRCC_SUPPORT
 	spinlock_t record_lock;
 #endif

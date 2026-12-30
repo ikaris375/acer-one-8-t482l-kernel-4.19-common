@@ -543,7 +543,19 @@ static int mt6397_probe(struct platform_device *pdev)
 	 * Regmap is set from its parent.
 	 */
 	pmic->regmap = dev_get_regmap(pdev->dev.parent, NULL);
-	if (!pmic->regmap)
+	if (!pmic->regmap) {
+		extern struct regmap *pwrap_node_to_regmap(struct device_node *np);
+		struct device_node *pwrap_np;
+
+		pwrap_np = of_find_compatible_node(NULL, NULL, "mediatek,pwrap");
+		if (pwrap_np) {
+			pmic->regmap = pwrap_node_to_regmap(pwrap_np);
+			of_node_put(pwrap_np);
+			if (pmic->regmap == ERR_PTR(-ENODEV))
+				return -EPROBE_DEFER;
+		}
+	}
+	if (IS_ERR_OR_NULL(pmic->regmap))
 		return -ENODEV;
 
 	pmic_core = of_device_get_match_data(&pdev->dev);
@@ -562,9 +574,15 @@ static int mt6397_probe(struct platform_device *pdev)
 
 	pmic->irq = platform_get_irq(pdev, 0);
 	if (pmic->irq <= 0) {
-		dev_err(&pdev->dev,
-			"failed to get platform irq, ret=%d", pmic->irq);
-		return pmic->irq;
+		if (of_device_is_compatible(pdev->dev.of_node,
+					    "mediatek,mt_pmic")) {
+			pmic->irq = 0;
+		} else {
+			dev_err(&pdev->dev,
+				"failed to get platform irq, ret=%d",
+				pmic->irq);
+			return pmic->irq;
+		}
 	}
 
 	switch (pmic->chip_id) {
@@ -572,7 +590,10 @@ static int mt6397_probe(struct platform_device *pdev)
 	case MT6358_CHIP_ID:
 	case MT6359_CHIP_ID:
 		ret = mt6358_ipi_init(pmic);
-		ret = mt6358_irq_init(pmic);
+		if (pmic->irq > 0)
+			ret = mt6358_irq_init(pmic);
+		else
+			ret = 0;
 		break;
 
 	case MT6323_CHIP_ID:
@@ -597,9 +618,26 @@ static int mt6397_probe(struct platform_device *pdev)
 		break;
 
 	case MT6357_CHIP_ID:
-		ret = devm_mfd_add_devices(&pdev->dev, -1, mt6357_devs,
-					   ARRAY_SIZE(mt6357_devs), NULL,
-					   0, pmic->irq_domain);
+		if (strcmp(dev_name(&pdev->dev), "mt-pmic") == 0) {
+			struct mfd_cell *cells;
+			int i, n = 0;
+
+			cells = devm_kcalloc(&pdev->dev, ARRAY_SIZE(mt6357_devs),
+					     sizeof(*cells), GFP_KERNEL);
+			if (!cells)
+				return -ENOMEM;
+			for (i = 0; i < ARRAY_SIZE(mt6357_devs); i++) {
+				if (strcmp(mt6357_devs[i].name, "mt-pmic") == 0)
+					continue;
+				cells[n++] = mt6357_devs[i];
+			}
+			ret = devm_mfd_add_devices(&pdev->dev, -1, cells, n,
+						   NULL, 0, pmic->irq_domain);
+		} else {
+			ret = devm_mfd_add_devices(&pdev->dev, -1, mt6357_devs,
+						   ARRAY_SIZE(mt6357_devs),
+						   NULL, 0, pmic->irq_domain);
+		}
 		break;
 
 	case MT6358_CHIP_ID:
@@ -627,7 +665,8 @@ static int mt6397_probe(struct platform_device *pdev)
 	}
 
 	if (ret) {
-		irq_domain_remove(pmic->irq_domain);
+		if (pmic->irq_domain)
+			irq_domain_remove(pmic->irq_domain);
 		dev_err(&pdev->dev, "failed to add child devices: %d\n", ret);
 	}
 
@@ -640,6 +679,9 @@ static const struct of_device_id mt6397_of_match[] = {
 		.data = &mt6323_core,
 	}, {
 		.compatible = "mediatek,mt6357",
+		.data = &mt6357_core,
+	}, {
+		.compatible = "mediatek,mt_pmic",
 		.data = &mt6357_core,
 	}, {
 		.compatible = "mediatek,mt6358",

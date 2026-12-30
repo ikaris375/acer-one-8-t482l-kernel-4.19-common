@@ -851,14 +851,44 @@ static int mt6357_regulator_probe(struct platform_device *pdev)
 		config.dev = &pdev->dev;
 		config.driver_data = &mt6357_regulators[i];
 		config.regmap = mt6397->regmap;
+		config.of_node = NULL;
+		if (pdev->dev.parent && pdev->dev.parent->of_node &&
+		    mt6357_regulators[i].desc.of_match) {
+			const char *subnode =
+				strncmp(mt6357_regulators[i].desc.of_match,
+					"buck_", 5) == 0 ?
+				"buck_regulators" : "ldo_regulators";
+			struct device_node *reg_parent = of_get_child_by_name(
+				pdev->dev.parent->of_node, subnode);
+
+			if (reg_parent) {
+				config.of_node = of_get_child_by_name(
+					reg_parent,
+					mt6357_regulators[i].desc.of_match);
+				of_node_put(reg_parent);
+			}
+		}
 
 		rdev = devm_regulator_register(&pdev->dev,
 					       &mt6357_regulators[i].desc,
 					       &config);
+		of_node_put(config.of_node);
 		if (IS_ERR(rdev)) {
 			dev_err(&pdev->dev, "failed to register %s\n",
 				mt6357_regulators[i].desc.name);
 			return PTR_ERR(rdev);
+		}
+		if (rdev->constraints && pdev->dev.parent &&
+		    pdev->dev.parent->of_node &&
+		    of_device_is_compatible(pdev->dev.parent->of_node,
+					    "mediatek,mt_pmic")) {
+			const char *rname = mt6357_regulators[i].desc.name;
+
+			if (strcmp(rname, "VCAMA") && strcmp(rname, "VCAMD") &&
+			    strcmp(rname, "VCAMIO") && strcmp(rname, "VIBR") &&
+			    strcmp(rname, "VSIM1") && strcmp(rname, "VSIM2") &&
+			    strcmp(rname, "VMC") && strcmp(rname, "VMCH"))
+				rdev->constraints->always_on = true;
 		}
 		mt6357_regulators[i].irq =
 			platform_get_irq_byname(pdev,

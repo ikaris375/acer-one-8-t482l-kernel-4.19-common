@@ -415,9 +415,9 @@ static int mtk_pctrl_dt_subnode_to_map(struct pinctrl_dev *pctldev,
 
 	pins = of_find_property(node, "pinmux", NULL);
 	if (!pins) {
-		dev_err(hw->dev, "missing pins property in node %pOFn .\n",
+		dev_dbg(hw->dev, "skipping subnode %pOFn without pinmux\n",
 			node);
-		return -EINVAL;
+		return 0;
 	}
 
 	err = pinconf_generic_parse_dt_config(node, pctldev, &configs,
@@ -933,6 +933,15 @@ static int mtk_build_gpiochip(struct mtk_pinctrl *hw, struct device_node *np)
 	if (ret < 0)
 		return ret;
 
+	if (!of_property_read_bool(np, "gpio-ranges")) {
+		ret = gpiochip_add_pin_range(chip, dev_name(hw->dev),
+					     0, 0, hw->soc->npins);
+		if (ret < 0) {
+			gpiochip_remove(chip);
+			return ret;
+		}
+	}
+
 	return 0;
 }
 
@@ -1005,7 +1014,13 @@ int mtk_paris_pinctrl_probe(struct platform_device *pdev,
 
 		hw->nbase = hw->soc->nbase_names;
 	} else {
-		prop = of_find_property(np, "reg_bases", NULL);
+		const char *prop_name = "reg_bases";
+
+		prop = of_find_property(np, prop_name, NULL);
+		if (!prop) {
+			prop_name = "mediatek,pctl-regmap";
+			prop = of_find_property(np, prop_name, NULL);
+		}
 		if (!prop)
 			return -ENXIO;
 		i = prop->length / sizeof(phandle);
@@ -1017,7 +1032,7 @@ int mtk_paris_pinctrl_probe(struct platform_device *pdev,
 		if (IS_ERR(hw->base))
 			return PTR_ERR(hw->base);
 		for (i = 0; i < hw->nbase; i++) {
-			node = of_parse_phandle(np, "reg_bases", i);
+			node = of_parse_phandle(np, prop_name, i);
 			if (!node)
 				return -EINVAL;
 			hw->base[i] = of_iomap(node, 0);

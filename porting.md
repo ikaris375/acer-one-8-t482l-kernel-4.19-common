@@ -1,0 +1,1041 @@
+# Acer One 8 T4-82L — Common 4.19 Kernel
+
+## Goal
+
+Develop one common Linux 4.19.325 kernel source tree (and ideally a single
+boot image) supporting both Acer One 8 T4-82L hardware variants (2/32 GB
+and 3 GB). The goal is no longer specific to OxygenOS 16; it is a working
+common 4.19 kernel tree for both devices.
+
+Note on environment reset: The previous server workspace (`~/acer-oos16`),
+extracted ROM/stock images, toolchains, and build artifacts are no longer
+available. Work is restarting from zero locally in
+`/run/media/ikaris/Workspace/kernel-4.19`. Technical findings recorded below
+from the prior workspace are preserved as reference.
+
+This is the assistant-maintained project log.
+
+## Sources and workspace
+
+- Local workspace: `/run/media/ikaris/Workspace/kernel-4.19` (currently contains only `porting.md`)
+- Donor repo: https://github.com/aLpHa-Git-69/kernel_acer_t482l/tree/upstream-4.19.325
+- Donor initial commit: 3238d420c981
+- Prior development branch (lost with server): `port/acer-common`
+- Hardware reference repo: https://github.com/ikaris375/acer-one-8-t482l-kernel-4.9
+- Reference kernel: 4.9.190
+- Planned local layout (to be recreated):
+  - Source trees: `kernels/acer-4.19` and `kernels/acer-4.9`
+  - Build outputs: `build/baseline` and `build/ili9881` (or unified config)
+  - Local toolchains: `toolchains/` (AOSP Clang + cross-binutils)
+  - Device boot/stock dumps (if/when re-acquired): `stock/`
+
+## ROM inspection
+
+- ZIP size: 3,817,994,404 bytes. Archive integrity check passed.
+- Port contains boot.img, super.img, three vbmeta images, and flashing scripts.
+- Port super is Android sparse, expanded size 5 GiB.
+- Logical partitions in metadata slot 0: system_a 3386.06 MiB,
+  vendor_a 219.57 MiB, product_a 3.10 MiB. Reported slot B
+  entries have zero size.
+- Stock super file is approximately 4 GB. Verify exact physical size,
+  metadata group limits and image sizes before repacking.
+- The port README claims an EROFS-enabled 4.19.325 kernel.
+- Port boot command line includes androidboot.selinux=permissive.
+  The boot header reports patch level 2099-12. Review the port's
+  root and security modifications before hardware testing.
+- No flashing scripts were run.
+
+## Boot and DTB inspection
+
+AOSP unpack_bootimg.py extracted the kernel, ramdisk and DTB from
+both boot images. Both have header version 2, page size 2048,
+kernel load address 0x40080000 and ramdisk load address 0x51b00000.
+
+| Field | Stock | Port |
+|---|---:|---:|
+| Kernel bytes | 9450531 | 12965087 |
+| Ramdisk bytes | 795239 | 14573566 |
+| DTB bytes | 92237 | 101651 |
+
+The DTB fields contain Android DT table wrappers. One FDT was
+extracted at offset 64 from each and decoded with dtc. Both root
+compatible values are mediatek,MT6761. Both table IDs and revisions
+are zero. These fields provide no distinction between the variants.
+
+Both FDTs declare memory at 0x40000000 with size 0x20000000
+(512 MiB). Runtime memory handling is unverified. Bootloader fixups
+or other platform code may affect the final memory map.
+
+Shared reserved-memory requests have matching sizes and allocation
+ranges in the inspected DTBs. These include SSPM, SCP, connectivity
+and Wi-Fi. Stock also contains zmc-default with compatible
+mediatek,zone_movable_cma and soter-shared-mem with compatible
+microtrust,shared_mem. Port includes ssmr-reserved-cma_memory with
+compatible shared-dma-pool and requested size 256 MiB.
+Preserve these differences until bindings and bootloader behavior
+are understood.
+
+## Toolchain and builds
+
+- Downloaded AOSP Clang r383902, version 11.0.1.
+- Extracted Ubuntu ARM64 and ARM32 cross-binutils into toolchains/cross-binutils.
+- Initial build used the host assembler and failed on -EL.
+- Added a local clang-tools/as symlink to aarch64-linux-gnu-as and
+  used clang -B to select it.
+- Added the extracted library directory to LD_LIBRARY_PATH to resolve
+  libopcodes-2.38-arm64.so.
+- Verified a test object is ELF 64-bit ARM aarch64.
+- Build settings use ARCH=arm64, CLANG_TRIPLE=aarch64-linux-gnu-,
+  CROSS_COMPILE=aarch64-linux-gnu-, CROSS_COMPILE_ARM32=arm-linux-gnueabihf-,
+  LD=ld.lld and LLVM binutils. Builds use out-of-tree O directories.
+- Parallel build jobs use nproc, as requested.
+
+### Baseline
+
+- Built acer_t482l_defconfig.
+- Image.gz, vmlinux, System.map and Module.symvers were produced.
+- 11 modules were produced.
+- Warning: accdet_late_init exported twice. Config has
+  CONFIG_SND_SOC_MT6357_ACCDET=y and CONFIG_SND_SOC_MT6359_ACCDET=m.
+  Review before testing modules on hardware.
+- Kconfig reported unmet MTK_SECURE_MEM_SUPPORT dependencies.
+  Review before hardware testing.
+
+### ILI9881 variant
+
+- Created port/acer-common branch.
+- Copied acer_t482l_ili9881 driver from the 4.9 reference.
+- Added conditional registration in mt65xx_lcm_list.c and declaration
+  in mt65xx_lcm_list.h.
+- Created acer_t482l_ili9881_defconfig. Donor configuration still
+  selects JD9365.
+- Compilation initially failed because backlight_cust_count and
+  backlight_cust fields are absent from the 4.19 LCM_PARAMS API.
+- Removed unsupported metadata assignments from the copied driver.
+  Backlight-control functions remain in place.
+- Build completed. Image.gz is approximately 12 MiB.
+- Kernel release: 4.19.325-astryx-beta+.
+- acer_t482l_ili9881_lcm_drv was found in vmlinux.
+- Generated config selects acer_t482l_ili9881.
+
+## Panel selection
+
+- Donor config selects jd9365_dy080018_iwxim31a_a1_wxga_boe8.
+- Reference 4.9 config selects acer_t482l_ili9881.
+- Both drivers' compare_id callbacks return 1 unconditionally.
+- The MT6761 video Makefile maps to the mt6765 implementation.
+- The inspected display code can select a driver by the supplied name.
+  The origin and reliability of that name on both tablets remain unverified.
+- No safe universal panel detection has been implemented. The current
+  builds use separate configurations. Physical panel assignments by RAM
+  variant remain unverified.
+
+## Touchscreen investigation
+
+- The 4.9 reference selects gslX680. The 4.19 config selects GSLX68X.
+- Both drivers include mediatek,silead_touch matching. The 4.19 driver
+  also matches mediatek,cap_touch.
+- The 4.9 and 4.19 mtk_gslX680.h files are byte-for-byte identical.
+- Relocations in the compiled 4.19 touch object reference GSLX680_FW
+  and gsl_config_data_id.
+- The 4.19 source also has conditional TP_COMPATIBLE and PTR_FW paths.
+- Neither extracted FDT contained the searched silead, cap_touch,
+  touchscreen, tpd or gsl strings. Overlays or bootloader changes remain
+  possible.
+- 4.9 tpd.h defines GTP_RST_PORT=0 and GTP_INT_PORT=1.
+- 4.19 tpd.h has conditional GTP_RST_PORT values 2 or 0 and
+  GTP_INT_PORT=1. Active branch and physical pin mapping remain unknown.
+- Both mtk_tpd.c files use named pinctrl states including
+  state_eint_as_int, state_eint_output0/1 and state_rst_output0/1.
+- Do not change selectors until their mapping is understood.
+- No touch changes or hardware tests have been performed.
+
+## Current checkpoint
+
+- Baseline and ILI9881 kernel builds produced artifacts.
+- Touch firmware matches the reference header.
+- Touch initialization, I2C, pinctrl and interrupt behavior remain unverified.
+- DTB adaptation, panel selection, vendor compatibility and boot packaging
+  remain pending.
+- Stock super capacity and a safe repack remain pending.
+- No hardware boot test has been performed.
+
+## Next steps
+
+1. Determine active touch selector branches and pinctrl mapping.
+2. Compare relevant stock and donor DT bindings and initialization.
+3. Adapt only the driver or DT settings shown to need changes.
+4. Establish reliable panel selection or retain variant-specific builds.
+5. Review memory reservations, vendor interfaces and kernel configuration warnings.
+6. Build and inspect both configurations.
+7. Prepare a recovery path and a controlled boot test when hardware is available.
+8. Repack super for the verified physical capacity and group limits.
+9. Test both variants when available and record results.
+
+## Change log
+
+### Initial documentation checkpoint
+
+Recorded the ROM inspection, boot and DTB analysis, toolchain setup,
+baseline build, ILI9881 integration and build fix, and touchscreen
+investigation from the conversation. No physical tablet test has
+been reported.
+
+### Log policy
+
+Update this file after each meaningful change, build, failure or test.
+Record exact commands, changed paths, results and unresolved issues when
+available. Keep credentials and device-specific identity data out of the log.
+
+### Touch pin mapping follow-up
+
+- The latest source inspection confirmed GTP_RST_PORT=0 in the 4.9
+  tpd.h and conditional values 2 or 0 in 4.19. Both define GTP_INT_PORT=1.
+- The header searches inside the GSL driver directories had no matches.
+  The definitions live in the shared tpd.h.
+- Both mtk_tpd.c files look up named pinctrl states, including reset
+  and interrupt output states. No physical GPIO assignment is established
+  by the selector constants alone.
+- No touch source changes have been made. Next inspect the conditional
+  definitions and the selector-to-state functions in both trees.
+
+### Touch selector condition resolved in source
+
+- In 4.19 tpd.h, GTP_RST_PORT=2 only when
+  CONFIG_TOUCHSCREEN_HIMAX_CHIPSET_8789P1_8185P3 is defined.
+  Otherwise GTP_RST_PORT=0. GTP_INT_PORT=1 in both branches.
+- The 4.9 tpd.h sets reset=0 and interrupt=1.
+- Check the generated ILI9881 .config to determine the active 4.19
+  branch. Compare pinctrl state selection and board pinctrl data next.
+- No source changes or hardware tests were reported in this step.
+
+### Touch selector checkpoint
+
+- In build/ili9881/.config, CONFIG_TOUCHSCREEN_MTK_GSLX68X=y and
+  CONFIG_TOUCHSCREEN_HIMAX_CHIPSET_8789P1_8185P3 is not set.
+- The active 4.19 header therefore selects reset=0 and interrupt=1,
+  matching the 4.9 header. These are logical selectors.
+- The inspected pinctrl implementation selects named reset and
+  interrupt states. Board pinctrl data and runtime behavior remain
+  unverified. No touch patch is justified by the selector values alone.
+- Next: build and inspect source DTBs offline before boot packaging.
+
+### DTB build attempt
+
+- Ran the ILI9881 out-of-tree build with the dtbs target.
+- It failed with exit code 2 on unrelated auto2712p1v1-ivi DTBs.
+  dtc reported duplicate labels in mt2712.dtsi, including imgsys, bdpsys and vdecsys.
+- Do not force invalid DTBs or modify unrelated MT2712 sources.
+- Next build the relevant MT8766 board DTB target after checking the
+  configured DTB name and Makefile. No boot image has been packaged.
+
+### Targeted MT8766 DTB build attempt
+
+- The individual mediatek/tb8766p1_64_bsp.dtb build failed.
+- The preprocessor could not find tb8766p1_64_bsp/cust.dtsi,
+  included at line 540 of tb8766p1_64_bsp.dts.
+- Determine whether the include exists elsewhere, requires a build
+  include path, or is absent from the donor checkout.
+- This candidate has not been established as the Acer's correct DTB.
+  Keep the extracted original boot DTBs unchanged.
+
+### Missing board include and sorted DT comparison
+- find reported no tb8766p1_64_bsp/cust.dtsi in the checkout. The displayed
+  matching project paths are camera sources. No cust.dtsi was displayed by
+  the tracked-file search. Check all cust.dtsi locations without truncation
+  and inspect build rules for generated or externally supplied includes.
+- Sorted decompilation of the stock and donor FDTs succeeded. The diff
+  contains 4475 lines. Early differences include aliases and phandles,
+  so line count alone does not measure hardware incompatibility.
+- Next inspect DTS build rules, include directories and the original boot
+  build workflow. Preserve both extracted FDTs as references. Compare
+  meaningful nodes and properties after identifying the board source.
+
+### Board DTS source inventory
+- The tracked 4.19 tree contains references to tb8766p1_64_bsp/cust.dtsi
+  in multiple DTS files but no tracked cust.dtsi was reported. The 4.9
+  tree has arch/arm64/boot/dts/include/akita_row_call/cust.dtsi, a
+  differently named project. Do not substitute it without board evidence.
+- scripts/Makefile.lib uses scripts/dtc/include-prefixes for includes.
+- Donor .github/workflows/build.yml builds Image.gz and modules and copies
+  Image.gz into an AnyKernel3 directory. No explicit DTB or boot.img build
+  appeared in the workflow search. This does not establish which DTB
+  AnyKernel3 preserves or replaces.
+- Next inspect the generated config, Image.gz contents, AnyKernel3
+  packaging scripts and include-prefixes. No device test has occurred.
+
+### Donor packaging workflow
+- Workflow lines 172 onward clone AnyKernel3, copy the project's
+  anykernel/anykernel.sh and built Image.gz, and create a ZIP.
+- The workflow also checks Module.symvers against
+  scripts/acer_t482l_vendor_ko_syms.txt. The pasted output was truncated,
+  so the outcome of the check is unknown.
+- file identifies the local built Image.gz and extracted donor boot kernel
+  as gzip. This does not establish whether either has an appended DTB.
+- Next inspect anykernel/anykernel.sh and scan the gzip payloads and
+  trailing bytes for FDT magic. Keep the two boot images unchanged.
+
+### Kernel gzip and DTB placement
+- Donor anykernel/anykernel.sh reads the boot partition, unpacks it with
+  magiskboot, replaces the kernel with Image.gz, then repacks the original
+  boot image. Exact handling of other fields depends on magiskboot.
+- Our Image.gz and the ROM boot kernel have complete gzip streams with
+  no trailing bytes or FDT magic reported. The stock boot kernel has
+  92,173 trailing bytes, starting with FDT magic at offset zero.
+- The unpacked boot images also reported separate header-v2 DTB sections
+  (stock 92,237 bytes, ROM 101,651 bytes), containing Android DT tables.
+  Verify whether the stock trailing FDT equals the table entry. The
+  bootloader's required placement remains unknown.
+- No matching DTB/DTBO/APPENDED/IMG_GZ configuration lines were printed.
+  No boot image has been modified or tested.
+
+### Stock FDT identity verified
+- The 92,173 bytes after the stock kernel gzip stream exactly equal the
+  extracted boot-header DT table entry. Both SHA256 values are
+  e56cf5abd82092739012df22bb3b48c363d5f64d2e5c4180fe30dda40c70d6ed.
+- This proves duplication in this stock image only. It does not prove
+  whether the bootloader uses the appended FDT, the header table, or both.
+- Next inspect board-specific nodes and pinctrl bindings in both reference
+  FDTs against the 4.19 driver expectations. No boot image changes or
+  hardware testing have been performed.
+
+### Panel binding search
+- Neither decompiled reference FDT matched elink,lcm, pwr18-gpios,
+  pwr33-gpios, rst-gpios, stby-gpios, silead_touch, cap_touch,
+  state_rst_output, state_eint_as_int, ili9881 or jd9365 in the search.
+- The copied 4.9 panel driver previously showed an of_find_compatible_node
+  lookup for elink,lcm. Inspect its actual GPIO initialization and power
+  callbacks, including fallback paths, before concluding whether it can work.
+- The previous sed range displayed the initialization command table and
+  did not establish GPIO behavior. No hardware test has occurred.
+
+### Correction: copied panel GPIO implementation
+- The current 4.19 copied ILI9881 source grep returned only
+  #include "disp_dts_gpio.h"; no lcm_init_gpios function was found.
+- The earlier assumption that this copied driver uses elink,lcm was
+  unsupported. Inspect the actual init/suspend/resume callbacks and
+  compare the copied source with its 4.9 original.
+- Absence of the searched DT properties alone does not establish a
+  panel failure. No source changes or hardware testing in this step.
+
+### Panel callback comparison
+- The diff between the 4.9 and copied 4.19 ILI9881 C files shows only
+  removal of five unsupported backlight_cust fields in LCM_PARAMS.
+- The init callback toggles lcm_util.set_reset_pin(0/1/0/1) with delays,
+  then sends the panel init table. Registration includes init_power,
+  suspend_power and resume_power callbacks.
+- Next inspect those three callback bodies and the 4.19 display framework
+  implementation of set_reset_pin. Determine how reset and power reach
+  board hardware. No runtime confirmation is available.
+
+### Panel power and reset call sites
+- The copied ILI9881 t482l_init_power() calls display_bias_enable()
+  and logs a warning on error.
+- In video/mt6765/dispsys/ddp_dsi.c, lcm_set_reset_pin is assigned
+  to utils->set_reset_pin. Its body and the bias helper implementation
+  still need inspection. The prior grep did not show the full power
+  callback bodies.
+- Next trace both paths and any required pinctrl/regulator resources.
+  No hardware test has occurred.
+
+### Reset and bias implementation traced
+- Panel init_power calls display_bias_enable(), suspend_power calls
+  display_bias_disable(), and resume_power calls init_power.
+- mt6765/dispsys/ddp_dsi.c lcm_set_reset_pin() writes the MMSYS LCM
+  reset register in one branch and selects DTS_GPIO_STATE_LCM_RST_OUT1
+  or OUT0 in the other, depending on _is_lcm_cmd_mode().
+- lcm/lcm_pmic.c contains two definitions of display_bias_enable();
+  inspect surrounding preprocessor guards and generated config to identify
+  the active implementation. The linked-symbol command did not complete
+  (shell displayed a continuation prompt). No hardware test performed.
+
+### Bias helper linked
+- Panel power callbacks call display_bias_enable/disable.
+- lcm_pmic.c has conditional implementations, including no-op functions
+  returning zero. The pasted source omitted the preprocessor guards.
+- nm confirms both helpers and lcm_set_reset_pin are linked in the
+  ILI9881 vmlinux. Symbol presence does not prove regulator operations.
+- Next disassemble the linked helpers and inspect the source guards to
+  determine whether the real regulator path is active.
+
+### Final checkpoint before pause
+
+- The guard for the real lcm_pmic.c regulator implementation is
+  CONFIG_RT5081_PMU_DSV or CONFIG_MT6370_PMU_DSV. The alternative
+  implementation returns zero without enabling or disabling regulators.
+  The user's pasted output does not establish which flags are enabled.
+- llvm-objdump 11 rejected --disassemble-symbols. This is a host tool
+  option issue, not a kernel build failure. Linked helper symbols exist.
+- In this build, nm reported display_bias_enable at ffffff800885612c
+  and display_bias_disable at ffffff800885615c. Inspect the address
+  range or generated config when work resumes. Addresses change on rebuild.
+- No source changes, boot packaging, flashing or hardware tests were
+  performed during the latest inspection.
+
+## Current status & roadmap (local restart)
+
+All previous server files, builds, toolchains, and extracted images are gone;
+the local workspace starts clean with only `porting.md`. The goal is now a
+common 4.19.325 kernel tree working across both Acer One 8 T4-82L variants
+(not tied to OxygenOS 16).
+
+### New roadmap
+
+1. **Workspace & toolchain setup (local)**
+   - Clone `kernel_acer_t482l` (`upstream-4.19.325`) into `kernels/acer-4.19`
+     and `acer-one-8-t482l-kernel-4.9` into `kernels/acer-4.9`.
+   - Create a fresh `port/acer-common` branch in `kernels/acer-4.19`.
+   - Set up AOSP Clang (r383902 / 11.0.1 or compatible) and ARM64/ARM32
+     cross-binutils locally in `toolchains/` (with the `clang-tools/as`
+     symlink and `LD_LIBRARY_PATH` fix if needed, or verify host binutils).
+
+2. **Baseline build & config audit**
+   - Build `acer_t482l_defconfig` out-of-tree (`build/baseline`) to verify
+     the local toolchain.
+   - Check the previously observed config issues:
+     - `CONFIG_RT5081_PMU_DSV` / `CONFIG_MT6370_PMU_DSV` (determines whether
+       `lcm_pmic.c` `display_bias_enable`/`disable` are real or no-op stubs).
+     - `accdet_late_init` duplicate export (`CONFIG_SND_SOC_MT6357_ACCDET=y`
+       and `CONFIG_SND_SOC_MT6359_ACCDET=m`).
+     - Unmet `MTK_SECURE_MEM_SUPPORT` Kconfig dependencies.
+   - Inspect `scripts/acer_t482l_vendor_ko_syms.txt` and `anykernel/anykernel.sh`
+     in the donor repo to see vendor module symbol requirements.
+
+3. **Panel (ILI9881 + JD9365) & dual-variant support**
+   - Re-port `acer_t482l_ili9881` from `kernels/acer-4.9` into `port/acer-common`
+     (registering in `mt65xx_lcm_list.c`/`.h` and removing the 5 unsupported
+     `backlight_cust` fields in `LCM_PARAMS`).
+   - Verify panel power (`display_bias_enable`/`disable`), reset pinctrl
+     (`lcm_set_reset_pin` / `DTS_GPIO_STATE_LCM_RST_OUT*`), and how the
+     bootloader supplies the LCM name on both variants.
+   - Investigate whether both panel drivers (`jd9365_dy080018_iwxim31a_a1_wxga_boe8`
+     and `acer_t482l_ili9881`) can coexist in a single defconfig/Image.gz
+     (driven by bootloader-passed `lcm=` name or proper `compare_id`), or if
+     variant-specific defconfigs on the common tree are safer.
+
+4. **Touchscreen & board hardware parity (4.9 vs 4.19)**
+   - Compare `gslX680` / `GSLX68X` driver paths, `mtk_tpd.c` pinctrl states,
+     I2C bus/address, and interrupt/reset wiring between 4.9 and 4.19.
+   - Check other board-specific peripherals in 4.9 vs 4.19 (audio, sensors,
+     camera, battery/charger, Wi-Fi/BT, memory/CMA).
+
+5. **DTB & boot image compatibility**
+   - Investigate how the donor tree handles DTBs (given the missing
+     `tb8766p1_64_bsp/cust.dtsi` and `anykernel.sh` kernel-only replacement
+     pattern) and whether stock/target boot DTBs can be reused as-is.
+   - When a stock `boot.img` (or recovery dump) and hardware are available,
+     verify DTB, memory reservations, and `Module.symvers` compatibility.
+
+6. **Controlled hardware testing**
+   - Prepare a recoverable boot test (`fastboot boot` or backup-first flash)
+     and validate boot, display, touch, and core peripherals on both variants.
+
+## Change log
+
+### 2026-12-30 — Fixed pinctrl, mt6397 MFD, mt6357 regulators & msdc DT (#27–#30)
+
+- **Test #27** (`build/common/pstore-test27/expdb-test27.bin`, build `#26`):
+  - Root cause of `1000b000.pinctrl` not binding: stock 4.9 DTB uses
+    `mediatek,pctl-regmap` (same 8 `syscfg_pctl_*` nodes) instead of `reg_bases`,
+    has no separate `eint` node (`pinctrl@1000b000` holds the EINT `reg`/IRQ),
+    and `msdc0` pinctrl subnodes lack `pinmux` properties.
+  - Added DT fallbacks in `drivers/pinctrl/mediatek/pinctrl-paris.c` and
+    `drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c`.
+  - `expdb-test27.bin` confirmed `1000b000.pinctrl` and `mt6357-regulator` probed,
+    then `mt6397_probe` panicked at `0x88` (`irq_domain_remove(NULL)` after
+    `devm_mfd_add_devices` returned `-EEXIST` trying to add `"mt-pmic"` debug
+    cell on top of the root `"mt-pmic"` platform device).
+- **Test #28** (`build/common/pstore-test28/`):
+  - Filtered out the `"mt-pmic"` debug cell when parent is `"mt-pmic"` and
+    guarded `if (pmic->irq_domain) irq_domain_remove(pmic->irq_domain);` in
+    `drivers/mfd/mt6397-core.c`.
+  - `mt6397_probe` succeeded without panic, and tablet powered off ~30s later.
+- **Test #29** (`build/common/pstore-test29/expdb-test29.bin`, build `#28`):
+  - Added temporary `panic("kernel_power_off trap")` in `kernel/reboot.c`
+    (subsequently reverted).
+  - `expdb-test29.bin` showed `#28` reached `init first stage started!` without
+    hitting `kernel_power_off()`, and revealed two remaining blockers:
+    1. `11230000.msdc` (eMMC) returned `-ENODEV` because `mt6357-regulator.c`
+       had set `config.of_node` to `ldo_regulators` instead of the child node
+       (`ldo_vemc`), so `vmmc-supply` never matched.
+    2. `11240000.msdc` (SD) returned `-ENODEV` due to missing
+       `mediatek,pwrap-regmap` in 4.9 DTB.
+    3. Stock 4.9 DTB regulators lack `regulator-always-on` / `regulator-boot-on`,
+       causing `regulator_init_complete()` at 30s to disable core PMIC rails
+       (explaining the corners-darkening display and power-off).
+- **Test #30**:
+  - Fixed `drivers/regulator/mt6357-regulator.c` to look up the child regulator
+    node under `buck_regulators` / `ldo_regulators` and mark non-peripheral
+    MT6357 rails `always_on` when parent is `mediatek,mt_pmic`.
+  - Added `"mediatek,pwrap"` fallback for `msdc1` in
+    `drivers/mmc/host/mediatek/ComboA/mt6765/msdc_cust.c`.
+  - Rebuilt `Image.gz` (`-j10`), repacked `build/common/stock-4.19-boot.img`,
+    flashed, and rebooted.
+
+### 2026-12-30 — eMMC, binderfs, TEEI v300 unblocked (`TEEI_BOOT_OK`), and EINT isolation (#31–#50)
+
+- **Tests #31–#37 (`pstore-test31`..`pstore-test37`):**
+  - Added `"mediatek,iocfg_0"` / `"mediatek,iocfg_2"` / `"mediatek,topckgen"` /
+    `"mediatek,infracfg_ao"` fallbacks and `IS_ERR_OR_NULL` guards in
+    `drivers/mmc/host/mediatek/ComboA/mt6765/msdc_cust.c`; `mmcblk0` probed
+    cleanly and Android `init` mounted `super` (`system`, `vendor`, `product`),
+    `md_udc`, `nvcfg`, `persist`, loaded SELinux policy, and reached
+    `post-fs-data` + `vold`.
+  - Disabled `CONFIG_ANDROID_BINDERFS` in `drivers/misc/mediatek/Kconfig.default`
+    and `arch/arm64/configs/acer_t482l_defconfig` (fixing `init` SIGSEGV in
+    `InitBinder`).
+  - Ported `teei/300` from `kernels/acer-4.9/drivers/misc/mediatek/teei/300`
+    into `kernels/acer-4.19/drivers/tee/teei/300` with
+    `CONFIG_MICROTRUST_TEE_VERSION="300"`. `teei_daemon` reached
+    `TEEI WorkQueue Created` -> `TEEI VFS Buffer Created`, then stalled in
+    `boot_stage1()`.
+  - Added `gpiochip_add_pin_range()` fallback in
+    `drivers/pinctrl/mediatek/pinctrl-paris.c` when `"gpio-ranges"` is absent;
+    `1000b000.pinctrl` probed and `mt6370_pmu` passed `gpio_request_one()`,
+    failing at `gpio_to_irq()` (`mt6370_pmu_irq_register: irq mapping fail`).
+- **Tests #38–#41 (`pstore-test38`..`pstore-test41`):**
+  - **Test #38 (`expdb-test38.bin`):** `mtk_build_eint` failed on
+    `1000b000.pinctrl` and left `hw->eint` non-NULL with `hw->eint->hw == NULL`,
+    causing a NULL dereference panic in `mtk_eint_set_debounce+0x38` (from
+    `msdc_of_parse`).
+  - **Test #39 (`#40`):** Updated `mtk_build_eint()` in
+    `drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c` to log exact failure
+    reasons and `devm_kfree` / `hw->eint = NULL` on error. Panic resolved;
+    `mt6370_pmu` failed cleanly with `-524` (`-ENOTSUPP`).
+  - **Test #40 (`#41`, `pstore-test40/console-ramoops-2`):** Removed
+    `initcall_debug` from cmdline so early boot remained in pstore. Observed
+    `mt6761-pinctrl 1000b000.pinctrl: eint of_iomap returned NULL` and
+    `[TEEI] secondary_boot_stage1 enter vfs=bae00000 tlog=bcb80000` hanging
+    inside `teei_secure_call(N_INIT_T_BOOT_STAGE1, ...)` on CPU 0.
+  - **Test #41 (`#42`):** Added `platform_get_resource(pdev, IORESOURCE_MEM, 0)`
+    + `ioremap` fallback in `mtk_build_eint()`. Device cold-powered-off without
+    updating `console-ramoops-2` or `expdb`.
+- **Tests #42–#47 (`pstore-test42`..`pstore-test47`) — TEEI v300 fully unblocked:**
+  - **Test #43 (`#44`):** Reserved `teei_low_mem_pa` (2 MB in
+    `0x40000000..0x80000000`) in `arch/arm64/mm/init.c` for `tz_log` and
+    `boot_vfs_addr` (`vfs=7ed50000 tlog=7ec50000`).
+  - **Test #45 (`#46`):** Temporarily bypassed `mtk_build_eint` to restore
+    pstore preservation; `console-ramoops-2` updated cleanly and showed
+    `vfs=7ed50000 tlog=7ec50000` still hanging in `N_INIT_T_BOOT_STAGE1`.
+  - **Test #46 (`pstore-test46/console-ramoops-2`):** Added `clk_ignore_unused`
+    to boot cmdline. `N_INIT_T_BOOT_STAGE1` returned `SMC_CALL_DONE` (`69`),
+    reaching `TEEI BOOT Stage1 Completed`, `TEEI BOOT Stage2 Completed`, and
+    `TEEI BOOT Service1 Inited`, before hitting `capi reserve memory is NULL!
+    (TEEI_BOOT_ERROR_INIT_CAPI_FAILED)`.
+  - **Test #47 (`pstore-test47/console-ramoops-2`):** Added `soter_capi_pa`
+    (2 MB `no-map` in `0x40000000..0x90000000`) in `arch/arm64/mm/init.c` and
+    fallback in `drivers/tee/teei/300/tee/soter/core.c`. TEEI completed
+    `TEEI NEW CAPI Inited`, `TEEI BOOT Keymaster Unlocked`,
+    `TEEI BOOT Decrypt Unlocked`, `TEEI BOOT Load TEES Completed`,
+    `TEEI_BOOT_OK`, and `[vendor.soter.teei.init]=[INIT_OK]`.
+- **Tests #48–#50 (`pstore-test48`..`pstore-test50`) — EINT cold power-off isolation:**
+  - **Test #48 (`#48`):** Re-enabled `mtk_build_eint` alongside `TEEI_BOOT_OK`;
+    device cold-powered-off without updating `console-ramoops-2`.
+  - **Test #49 (`#49`):** Kept `mtk_build_eint` enabled and temporarily bypassed
+    `mt6370_pmu_probe()`; still cold-powered-off (`console-ramoops-2` unchanged).
+  - **Test #50 (`#50`):** Kept `mt6370_pmu_probe()` bypassed and commented out
+    `irq_set_chained_handler_and_data()` in `mtk_eint_do_init()`; still
+    cold-powered-off (`console-ramoops-2` unchanged).
+  - **Current state:** All temporary diagnostic bypasses (`mt6370_pmu_probe`,
+    `mtk-eint.c` chained IRQ comment-out, `mt_power_off` restart, and
+    `boot_stage1` `pr_info`) were reverted in the working tree. Remaining
+    open issue: initializing `mtk_build_eint` / `mtk_eint_do_init` on
+    `1000b000.pinctrl` causes a cold power-off (before `mt6370_pmu` or the
+    chained GIC handler runs), whereas bypassing `mtk_build_eint` leaves
+    `mt6370_pmu` (`5-0034`) unprobed (`-524`), causing the LCD bias
+    darkening/flickering and `keymaster` / `vold` stall.
+  - **Next:** Investigate why `mtk_eint_do_init` (`mtk_eint_hw_init` writing
+    `dom_en`/`mask_set` at `0x1000b000` or `irq_create_mapping` on
+    `pinctrl@1000b000` with `#interrupt-cells = <4>`) triggers a hardware/PMIC
+    cold power-off, and identify which clock `clk_ignore_unused` kept alive
+    for `N_INIT_T_BOOT_STAGE1`.
+
+### 2026-12-30 — Pinpointed mt-pmic deferral to 1000b000.pinctrl (#24–#26)
+
+- **Test #24** (`build/common/pstore-test24/console-ramoops-test24.txt`):
+  - Rebuilt `Image.gz` (`exit 0`, 16s) with the `pwrap`/`mt6397`/`mt6357` edits
+    and repacked `build/common/stock-4.19-boot.img` (`13,400,064` B).
+  - `1000d000.pwrap` probed cleanly (`returned 1` = bound).
+  - `mt-pmic` still returned `-517` (`-EPROBE_DEFER`) in `0–1 us` before
+    `mt6397_probe` ever ran, keeping `ldo_vemc` and `11230000.msdc` deferred.
+- **Test #25** (`build/common/pstore-test25/`):
+  - Repacked `stock-4.19-boot.img` with `of_devlink=0` in `--cmdline`; tablet
+    turned off and `pstore` was not overwritten (remained identical to `#24`).
+- **Test #26** (`build/common/pstore-test26/console-ramoops-test26.txt`):
+  - Added temporary `dev_info` diagnostics in `drivers/base/core.c`
+    (`device_links_check_suppliers`) and `drivers/mfd/mt6397-core.c`
+    (`mt6397_probe`), rebuilt without `of_devlink=0`, and booted.
+  - Log confirmed exact blocker:
+    `platform mt-pmic: deferred: supplier 1000b000.pinctrl status=0`.
+  - `1000b000.pinctrl` is not bound (`DL_STATE_DORMANT`), blocking `mt-pmic`,
+    `mt6357-regulator`, `ldo_vemc`, and `11230000.msdc` (eMMC).
+- Reverted the temporary diagnostic `dev_info` edits in `drivers/base/core.c`
+  and `drivers/mfd/mt6397-core.c`.
+- **Next:** Inspect `pinctrl@1000b000` in the stock 4.9 DTB vs `4.19` MT6761
+  pinctrl driver (`drivers/pinctrl/mediatek/pinctrl-mt6761.c` /
+  `pinctrl-mtk-common*.c`) to see why `1000b000.pinctrl` did not probe.
+
+### 2026-12-30 — Reached Android init; fixing pwrap/mt6357/msdc0 DT binding (#23)
+
+- `console-ramoops-test23.txt` (`#23`) confirmed `gpufreq`, `pvr`, `dispsys`,
+  and `mtkfb@0` all probed cleanly, and the kernel finished `kernel_init`
+  (`BOOTPROF: 3803.006393:Kernel_init_done`) and launched `/init` (`init first stage started!`)!
+- `init` stalled waiting for `boot, md_udc, recovery, super, vbmeta_system, vbmeta_vendor`
+  because `11230000.msdc` (eMMC) deferred (`-517`) on `vmmc-supply` (`ldo_vemc`).
+- Root cause: stock 4.9 DTB defines `pwrap@1000d000` (`compatible = "mediatek,pwrap"`,
+  no `reg-names`/`resets`/`clocks`/child) and a sibling `mt-pmic` node
+  (`compatible = "mediatek,mt_pmic"` with `buck_regulators` / `ldo_regulators`
+  and no `interrupts`), so `mtk-pmic-wrap` and `mt6397-core` (`mt6357`) never probed.
+- Fix:
+  - Added `"mediatek,pwrap"` & `"mediatek,mt_pmic"` compatibility and optional
+    reset/clk/mem-resource handling to `drivers/soc/mediatek/mtk-pmic-wrap.c`.
+  - Added `"mediatek,mt_pmic"`, `pwrap_node_to_regmap` fallback, and optional
+    IRQ handling to `drivers/mfd/mt6397-core.c`.
+  - Mapped `buck_regulators` / `ldo_regulators` child nodes in
+    `drivers/regulator/mt6357-regulator.c` so `ldo_vemc` registers for `msdc0`.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed gpufreq VCORE optional & APMIXED DT fallback (#22)
+
+- `console-ramoops-test22.txt` (`#22`) showed `gpufreq` got past
+  `efuse_segment_cell` and then aborted probe with `cannot get VCORE`
+  (stock 4.9 DTB `gpufreq` node has no `vcore-supply`, so
+  `devm_regulator_get_optional` returns `-ENODEV`), leaving `g_pmic != NULL`
+  while `g_apmixed_base` and `g_power_table` were uninitialized, causing
+  `__mt_gpufreq_kick_pbm+0x2c` to fault at `0.776s`.
+- Fix in `drivers/gpu/mediatek/gpufreq/mt6761/mtk_gpufreq_core.c`:
+  - Treat missing `reg_vcore` (`!= -EPROBE_DEFER`) as `NULL` and guard
+    `regulator_set_voltage`/`regulator_get_voltage` calls; free/null `g_pmic`
+    on `-EPROBE_DEFER`.
+  - Add `"mediatek,apmixed"` DT fallback for `g_apmixed_base`.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed gpufreq efuse_segment_cell fallback at 0.792s (#21)
+
+- `console-ramoops-test21.txt` (`#21`) confirmed the clock compatible fixes
+  worked: `gpufreq` got all its clocks (`clk_mux`, `clk_main_parent`,
+  `mtcmos_mfg*`) and boot reached `0.792s` (`pvr_init` -> `MTKEnableMfgClock`).
+- However, `__mt_gpufreq_pdrv_probe` failed with `-2` (`-ENOENT`) at `0.426s`
+  because stock 4.9 DTB lacks `efuse_segment_cell`, leaving `g_pmic` NULL and
+  causing `clk_core_enable` in `mt_gpufreq_enable_MTCMOS` to fault (`0xffffffffffffffff`)
+  at `0.792s`.
+- Fix: fallback to `g_efuse_id = 0` when `efuse_segment_cell` is missing in
+  `__mt_gpufreq_pdrv_probe()` (`drivers/gpu/mediatek/gpufreq/mt6761/mtk_gpufreq_core.c`).
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed clock driver DT compatibles & bypassed eem_init (#20)
+
+- Booting `stock-boot.img` to Stock ROM cleared the stuck LK/PMIC state and
+  confirmed `fastboot boot` does not work on this MediaTek LK (must always
+  flash `/dev/block/by-name/boot`).
+- Bypassed `eem_init()` in `drivers/misc/mediatek/base/power/eem_v2/mt6761/mtk_eem.c`
+  (`#20`), advancing boot to `0.500555s` where `hotplug_cb_init` ->
+  `mp_enter_suspend(0, 1)` faulted on `PLLON_CON0` (`apmixed_base + 0x44` =
+  `NULL + 0x44`).
+- Root cause: 4.19 MT6761 clock drivers only matched `mediatek,mt6761-*`
+  compatibles, whereas the stock 4.9 DTB uses unprefixed compatibles
+  (`mediatek,apmixed`, `mediatek,topckgen`, `mediatek,infracfg_ao`,
+  `mediatek,scpsys`, `mediatek,mmsys_config`). That also caused `dispsys`,
+  `smi`, `gce`, `i2c`, `msdc`, and `usb0` to defer (`-517`).
+- Fix: added the 4.9 DTB compatibles to `clk-mt6761.c`, `clk-mt6761-pg.c`,
+  and `clk-mt6761-mm.c`.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed eem_init01() infinite loops hanging PID 1 at 0.498s
+
+- `console-ramoops-test15.txt` (`#15`) confirmed the `sspm_mbox_read` panic at
+  `5.473s` is fixed (no kernel panic in log), and revealed PID 1 (`swapper/0`)
+  hung inside `eem_init` after `mt-eem 1100b000.eem_fsm: Linked as a consumer to regulator.0`
+  (`0.498768s`), never printing `initcall eem_init returned`.
+- Root cause: `eem_init01()` (`drivers/misc/mediatek/base/power/eem_v2/mt6761/mtk_eem.c`)
+  has two unbounded `while` loops (`while (det->real_vboot != det->VBOOT)` and
+  `while (1)` waiting for `out == final_init01_flag`). When `get_devinfo` /
+  `vproc` / `init01` does not match on the stock 4.9 DTB, CPU 0 spins forever
+  until the hardware watchdog resets/powers off the tablet.
+- Fix: bounded both loops in `eem_init01()` (`timeout > 3000` for `vboot`,
+  `timeout > 1000` for `init01` bankmask) with error logs.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed sspm_mbox NULL base dereference at 5.473s
+
+- `console-ramoops-test14.txt` (`#14`) showed `mt-cpufreq` and `eem` probed
+  cleanly, and the kernel booted to `5.473s` before panicking in
+  `memcpy_from_sspm+0x40/0x5c` (`lr: sspm_mbox_read+0x50/0x64`), called by
+  `mcdi_get_cluster_off_cnt` -> `mcdi_heart_beat_log_dump` -> `menu_reflect`.
+- Root cause: `sspmmbox[mbox].base` (and/or `in_out`) is `NULL` on the stock
+  4.9 DTB, and `sspm_mbox.c` did not check `desc->base` or `desc->in_out`.
+- Fix: added NULL guards for `desc->base` and `desc->in_out` in
+  `sspm_mbox_addr()`, `sspm_mbox_read()`, `sspm_mbox_write()`,
+  `sspm_mbox_polling()`, and `sspm_mbox_send()`
+  (`drivers/misc/mediatek/sspm/sspm_mbox.c`).
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed cpufreq APMIXED DT fallback at 0.493s
+
+- `console-ramoops-test13.txt` (`#13`) showed `mt_cpufreq_dts_map()` failed
+  looking up `"mediatek,mt6761-apmixedsys"` (`APMIXED Not Found`), leaving
+  `apmixed_base = 0` so `get_cur_phy_freq()` faulted reading `0x1000c310`.
+- Stock 4.9 DTB (`fdt.dts`) uses `compatible = "mediatek,apmixed", "syscon";`.
+- Added fallback `of_find_compatible_node(NULL, NULL, "mediatek,apmixed")`
+  in `mt_cpufreq_dts_map()` (`mtk_cpufreq_platform.c`) so both 4.19 and 4.9
+  DTBs work.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed gpufreq/pvr NULL dereference at 0.484s
+
+- `console-ramoops-test12.txt` (`#12`) showed `gpufreq` deferred (`-517`) in
+  `device_initcall`, and `pvr_init` (`late_initcall`) ran before
+  `deferred_probe_initcall`, calling `MTKRGXDeviceInit()` ->
+  `mt_gpufreq_voltage_enable_set()` -> `mtk_pm_qos_update_request(&g_pmic->mtk_pm_vgpu, ...)`
+  with `g_pmic == NULL` (`0x50` NULL deref panic at `0.484242s`).
+- Fix:
+  - Added `if (!g_pmic)` guard returning `-EPROBE_DEFER` in
+    `mt_gpufreq_voltage_enable_set()` (`drivers/gpu/mediatek/gpufreq/mt6761/mtk_gpufreq_core.c`).
+  - Moved `pvr_init` from `late_initcall` to `late_initcall_sync`
+    (`drivers/gpu/mediatek/gpu_rgx/m1.15ED6070602/services/server/env/linux/pvr_platform_drv.c`).
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Fixed scp_pll_ctrl_set NULL deref & moved scp_init to late_initcall_sync
+
+- `console-ramoops-test11.txt` (`#11`) showed `scp_dvfs` returned `-517`
+  (`-EPROBE_DEFER`) in `device_initcall_sync(scp_init)`, so `mt_scp_pll` was
+  NULL when `scp_init` called `scp_pll_ctrl_set(1, 26)` -> NULL pointer
+  dereference panic at `3.484463s`.
+- Reverted temporary `kernel_power_off()` trap in `kernel/reboot.c`.
+- Added `if (!mt_scp_pll) return -ENODEV;` guard in `scp_pll_ctrl_set()`
+  (`drivers/misc/mediatek/scp/cm4/scp_dvfs.c`).
+- Moved `scp_init` from `device_initcall_sync` to `late_initcall_sync`
+  (`drivers/misc/mediatek/scp/cm4/v01/scp_helper.c`) so `deferred_probe_initcall`
+  runs first and `scp_dvfs` can probe.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — BTIF_init passed; found & fixed wait_scp_dvfs_init_done loop
+
+- `expdb-test9.bin` (`#9`) confirmed `BTIF_init` passed and the kernel
+  stalled in `drivers/misc/mediatek/scp/cm4/scp_dvfs.c` (`wait_scp_dvfs_init_done`).
+- Root cause: `wait_scp_dvfs_init_done()` has an infinite
+  `while (g_scp_dvfs_init_flag != 1)` loop that prints `"SCP dvfs driver init fail"`
+  and `WARN_ON(1)` every 1 ms after `count > 3000` without ever returning.
+- Fix: added `return;` after `WARN_ON(1);` in `wait_scp_dvfs_init_done()`.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — Found & fixed BTIF_init deadlock at 0.344s
+
+- `initcall_debug` in `console-ramoops-test8.txt` pinpointed the exact hang:
+  - `[0.344630] calling BTIF_init+0x0/0xa00`
+  - `[0.344849] probe of 1100c000.btif returned -517` (`-EPROBE_DEFER`)
+  - `[3.303199] [mtk_net][rtnl_lock]There is no process hold rtnl lock`
+- Root cause: `drivers/misc/mediatek/btif/common/mtk_btif.c` had an infinite
+  `while (btif_probed == 0) msleep(500);` in `BTIF_init()` (`module_init`),
+  which deadlocked PID 1 (`swapper/0`) whenever `1100c000.btif` deferred.
+- Fix: bounded the `btif_probed` wait (`20 * 50ms`) and moved `BTIF_init`
+  from `module_init` to `late_initcall`.
+- Rebuilding `Image.gz` (`-j10`), flashing, and rebooting to test.
+
+### 2026-12-30 — efuse_cell fix passed 0.232s; initcall hang at 0.320s
+
+- `_mt_cpufreq_get_cpu_level()` fix resolved the `0.232s` crash: kernel
+  booted past `cpuhvfs_pvt_tbl_create`, `ion_init`, `spmfw_init`,
+  `populate_rootfs`, `gpufreq`, `PPM`, `DISP`, `atf_log`, and `aed_init`
+  (`0.320846s`).
+- `console-ramoops-2` then shows a 3-second stall (`[3.297020] [mtk_net][rtnl_lock]There is no process hold rtnl lock`),
+  indicating `swapper/0` hung in an initcall right after `aed_init`.
+- Repacking `stock-4.19-boot.img` with `initcall_debug` in `--cmdline` to
+  capture the exact hanging initcall in `console-ramoops`.
+
+### 2026-12-30 — Root cause of 0.232s panic found in cpufreq_v1 (efuse_cell)
+
+- Passing `ramoops.*` directly in `--cmdline` (since LK only passes it for
+  recovery) captured the full 4.19.325 log in `console-ramoops-2`.
+- Panic at `0.232194s`:
+  - `_mt_cpufreq_get_cpu_level()` (`drivers/misc/mediatek/base/power/cpufreq_v1/src/mach/mt6761/mtk_cpufreq_platform.c`)
+    failed `nvmem_cell_get(&pdev->dev, "efuse_segment_cell")` on the 4.9
+    DTB and returned `PTR_ERR(efuse_cell)` (`-2` / `0xfffffffe` as `unsigned int`).
+  - `cpuhvfs_pvt_tbl_create()` then indexed `xrecordTbl[0xfffffffe]`,
+    causing an out-of-bounds paging fault at `cpuhvfs_pvt_tbl_create+0xb4/0x1a0`.
+- Fixed `_mt_cpufreq_get_cpu_level()` to `return 0` (matching its `!node`
+  and `!pdev` fallbacks) when `efuse_segment_cell` is absent.
+- Rebuilding `Image.gz` (`-j10`), repacking `stock-4.19-boot.img` with
+  `ramoops.*` in `--cmdline`, flashing, and rebooting to test.
+
+### 2026-12-30 — Power-off isolation tests (boot 3–5)
+
+- Boot 3 (`early kernel_power_off` trap in `kernel/reboot.c`): tablet still
+  turned off without hitting `kernel_power_off()`, ruling out software
+  `kernel_power_off()` / `mtk_battery_core` / `mtk_power_misc` shutdowns.
+- Boot 4 (`cpuhvfs_pre_module_init5` skipped in `mtk_cpufreq_hybrid.c`):
+  tablet still turned off.
+- Boot 5 (`regulator_init_complete` skipped in `drivers/regulator/core.c`):
+  tablet still turned off.
+- All temporary diagnostic edits reverted. Note: `expdb` (`mrdump`) does not
+  capture cold power-offs on subsequent boots (`4.19.325` only appeared in
+  `expdb.bin` from boot 1, stopping at `VFS: Dquot-cache` / ~223 ms).
+
+### 2026-12-30 — Synced 4.19-common branch to GitHub
+
+- Created clean non-shallow 2-commit history on `port/acer-common`
+  (`1e112cbfe` donor `3238d420c` import + `9ff289891` 6-file common changes:
+  `acer_t482l_ili9881` driver, `mt65xx_lcm_list.c`/`.h`, `acer_t482l_defconfig`,
+  `anykernel/anykernel.sh`; zero build artifacts).
+- Pushed `port/acer-common` to `4.19-common` on
+  `git@github.com:ikaris375/acer-one-8-t482l-kernel-4.19-common.git` (`exit 0`).
+
+### 2026-12-30 — Disable MTK_DVFSRC & enable PSTORE_PMSG (boot debug)
+
+- Observed `expdb-debug.bin` had only TWRP 4.9 logs (mrdump did not capture
+  cold power-off), and `console-ramoops` still held the prior 4.9 reboot
+  (4.19 had `# CONFIG_PSTORE_PMSG is not set`, whereas 4.9 has
+  `CONFIG_PSTORE_PMSG=y` matching LK's `ramoops.pmsg_size=0x10000`).
+- Also noted 4.9 does NOT enable `CONFIG_MTK_DVFSRC`, whereas 4.19's
+  `dvfsrc-opp-mt6761.c` runs `dvfsrc_opp_init5s` / `spmfw_init5s` right
+  after `dquot_init5` (where 4.19 stopped in `expdb.bin`) and issues
+  `MTK_SIP_VCOREFS_CONTROL` / `MTK_SIP_KERNEL_SPM_ARGS` SMCs.
+- Updated `acer_t482l_defconfig`: enabled `CONFIG_PSTORE_PMSG=y` and
+  disabled `CONFIG_MTK_DVFSRC` (`# CONFIG_MTK_DVFSRC is not set`).
+- Rebuilt `build/common` with `-j10` (`exit 0`, 23s), repacked
+  `build/common/stock-4.19-boot.img`, flashed to `/dev/block/by-name/boot`,
+  cleared `pstore`/`expdb`, and rebooted for test.
+
+### 2026-12-30 — First boot test turned off; expdb.bin analysis & initcall_debug
+
+- First boot attempt powered off; user forced reboot to TWRP.
+- `pstore` (`console-ramoops`) had only prior `4.9.190` reboot logs (DRAM
+  lost or `4.19` died before `ramoops` logged).
+- `expdb.bin` (`0x12d1e77..0x12dde19`, ~49 KB) captured `4.19.325` boot up
+  to `VFS: Dquot-cache hash table entries: 512` (`dquot_init5`, ~223 ms),
+  with non-fatal warnings earlier in `gic_irq_domain_translate` and
+  `version_sysfs_builtin` (`/module/tee/version` duplicate).
+- Built `build/common/stock-4.19-debug-boot.img` with `initcall_debug loglevel=8`
+  in cmdline to pinpoint the exact initcall after `dquot_init5`.
+
+### 2026-12-30 — Flashed stock-4.19-boot.img & rebooted for first boot test
+
+- Pushed `build/common/stock-4.19-boot.img` (`13,332,480` B) to `/tmp/` and
+  flashed to `/dev/block/by-name/boot` (`3255` 4K blocks).
+- Cleared `/sys/fs/pstore/*` and `/dev/block/by-name/expdb`, synced, and
+  rebooted (`adb reboot`). Awaiting boot result / `adb` / `pstore` logs.
+
+### 2026-12-30 — Stock ROM boot backup, vendor .ko audit & stock-4.19-boot.img
+
+- Pulled `/dev/block/by-name/boot` from the stock ROM into
+  `stock/stock-boot.img` (32 MiB).
+- Verified `stock/stock-boot.img` has header v2, no AVB footer, and
+  byte-for-byte identical `ramdisk` (`a06891fc...`) and `dtb` (`ae62e795...`)
+  to `stock/los17-boot.img`.
+- Inspected `/vendor/lib/modules/` on the stock ROM: contains 8 external
+  4.9 `.ko` modules (`wmt_drv.ko`, `wlan_drv_gen4m.ko`, `bt_drv.ko`,
+  `fmradio_drv.ko`, `gps_drv.ko`, `wmt_chrdev_wifi.ko`, `fpsgo.ko`, `met.ko`).
+  Core kernel boot/display/touch/storage/USB/audio do not depend on these,
+  though Wi-Fi/BT/GPS/FM will require matching 4.19 modules after boot.
+- Prepared `build/common/stock-4.19-boot.img` (13 MiB) ready to flash to
+  `/dev/block/by-name/boot` and test-boot.
+
+### 2026-12-30 — Test target changed to Stock ROM
+
+- User switched the device to the **stock ROM** and wants the common
+  4.19.325 kernel to boot the stock ROM.
+- Next: connect to the device (`adb`/`fastboot`), back up the stock ROM's
+  `boot.img`, check `/vendor/lib/modules` for stock `.ko` ABI requirements,
+  and repack `stock-boot.img` with `build/common/arch/arm64/boot/Image.gz`.
+
+### 2026-12-30 — Fastboot drop root cause (AVBf footer on recovery)
+
+- `adb reboot recovery` dropped to `fastboot` (`unlocked: yes`).
+- Checked `stock/recovery.img` vs `stock/los17-boot.img`:
+  - `stock/recovery.img` has an `AVBf` footer at `0x1ffffc0` (`33554432 - 64`),
+    which `mkbootimg` did not preserve in `build/fixed-recovery.img` (and
+    `avbtool` is not installed on the host).
+  - `stock/los17-boot.img` has NO AVB footer, so `build/common/los17-4.19-boot.img`
+    does not need an AVB footer.
+
+### 2026-12-30 — Fixed TWRP ramdisk VINTF manifest & flashed recovery
+
+- Backed up `/dev/block/by-name/recovery` to `stock/recovery.img` (32 MiB).
+- Pulled `/system/etc/vintf/manifest.xml` (3,027 B, containing
+  `android.hidl.manager@1.2::IServiceManager/default`) from `/dev/block/dm-1`
+  (`system`) into `build/recovery-ramdisk/system/etc/vintf/manifest.xml`.
+- Repacked `build/fixed-recovery.img` (28,887,040 B, header v2 with
+  `recovery_dtbo` and `dtb`), flashed to `/dev/block/by-name/recovery`, and
+  rebooted to recovery.
+
+### 2026-12-30 — TWRP hang root cause (VINTF / hwservicemanager SIGABRT)
+
+- Inspected live recovery (`Linux 4.9.190+ #2`) via `adb shell` (`dmesg`,
+  `logcat -d`, `/tmp/recovery.log`).
+- Root cause of the TWRP boot-screen hang/restart loop:
+  `hwservicemanager` fails with `Cannot fetch /system/etc/vintf/manifest.xml`
+  and `Cannot find entry android.hidl.manager@1.2::IServiceManager/default`,
+  causing `recovery` to abort during `fscrypt_initialize_systemwide_keys`
+  with `Check failed: serviceManager Could not retrieve ServiceManager`
+  (`Fatal signal 6 (SIGABRT)` every ~5s).
+- Note: `build/common/los17-4.19-boot.img` is already repacked and ready to
+  flash via `fastboot` or `adb` without needing TWRP's UI.
+
+### 2026-12-30 — TWRP hang diagnosis & direct boot.img repack
+
+- Observed TWRP (`twrp_T482L`) restarting/hanging on boot screen (`load average: 16.10`,
+  `/tmp/recovery.log` stops at `I:File Based Encryption is present`). Nothing had
+  been flashed to `boot` yet.
+- Unpacked `stock/los17-boot.img` with `unpack_bootimg` and repacked it with
+  `build/common/arch/arm64/boot/Image.gz` using `mkbootimg` into
+  `build/common/los17-4.19-boot.img` (13 MiB, header v2, OS 10.0.0, patch
+  2023-02, preserving LOS 17 ramdisk `802,911` B and DTB `92,237` B).
+- Ready to test/flash via `fastboot` (non-destructive `fastboot boot` first
+  if supported, or `fastboot flash boot`), with `stock/los17-boot.img` as backup.
+
+### 2026-12-30 — Boot backup, AK3 packaging & ready to flash (Steps 5–6)
+
+- Rebuilt `build/common` with `CONFIG_SND_SOC_AW87519=y` (`-j10`, `exit 0`, 20s).
+- Connected to 2 GB Acer One 8 T4-82L in TWRP (`0123456789ABCDEF`):
+  - Backed up `/dev/block/by-name/boot` (`/dev/block/mmcblk1p30`) to
+    `stock/los17-boot.img` (32 MiB).
+  - Inspected `stock/los17-boot.img`: `hdr_ver=2`, `page_size=2048`,
+    kernel gzip (`11,971,396` B, no appended FDT), ramdisk (`802,911` B),
+    separate `dtb` (`92,237` B @ `0x47880000`).
+  - Verified `/vendor/lib/modules` is absent on LOS 17 (`NO_VENDOR_MODULES`),
+    so external vendor `.ko` ABI mismatches do not block this test.
+- Updated `kernels/acer-4.19/anykernel/anykernel.sh`:
+  - Changed `IS_SLOT_DEVICE=1` to `IS_SLOT_DEVICE=auto` (for non-A/B `boot`
+    on 2 GB and A/B if applicable).
+  - Updated `supported.versions=10 - 16` so it flashes on LOS 17 (Android 10).
+- Packaged `build/common/Acer-T482L-Common-4.19.325-AK3.zip` (15 MiB) using
+  `tools/AnyKernel3` and pushed it to `/tmp/Acer-T482L-Common-4.19.325-AK3.zip`
+  on the device. Ready to flash in TWRP.
+
+### 2026-12-30 — Hardware parity audit & AW87519 fix (Step 4)
+
+- Touch (`GSLX68X` vs `gslX680`):
+  - Verified `TP_COMPATIBLE` in `GSLX68X/mtk_gslX680.c` is only defined when
+    `CONFIG_MID_ITEMS_SUPPORT` is enabled (it is unset in
+    `acer_t482l_defconfig`). Thus `mtk_gslX680.c` uses `GSLX680_FW` from
+    `mtk_gslX680.h` (which matches 4.9 byte-for-byte) and matches both
+    `mediatek,cap_touch` and `mediatek,silead_touch`.
+  - `gsl_point_id_point_active_pen_no_gesture.c` is identical in size (74,806 B).
+- Connectivity (`CONSYS_6761`):
+  - `CONFIG_MTK_COMBO_CHIP="CONSYS_6761"`, `MTK_COMBO_WIFI=y`,
+    `MTK_COMBO_BT=y`, `MTK_COMBO_GPS=y`, `MTK_BTIF=y` match between 4.9 and 4.19.
+- Audio PA (`AW87519`):
+  - 4.9 enables `CONFIG_SND_SOC_AW87519=y`; 4.19 had it unset.
+  - Verified `aw87519_amp_lch_on()`/`off()` safely return early if `aw87519 == NULL`
+    (when not present in DT/I2C). Enabled `CONFIG_SND_SOC_AW87519=y` in
+    `acer_t482l_defconfig` and rebuilding `build/common` with `-j10`.
+- Live device check (briefly seen in TWRP `twrp_T482L`, 2 GB variant):
+  - `MemTotal: 1903404 kB`, `/dev/block/by-name/boot -> /dev/block/mmcblk1p30`
+    (non-A/B `boot` partition; note `anykernel/anykernel.sh` currently has
+    `IS_SLOT_DEVICE=1`).
+- Host tools verified: `/usr/bin/adb`, `/usr/bin/fastboot`, `/usr/bin/zip`.
+- Next: Step 5 — package AnyKernel3 zip, check DTB/boot compatibility when
+  device reconnects, and prepare for flashing.
+
+### 2026-12-30 — Dual-panel (JD9365 + ILI9881) integration & build (Step 3)
+
+- Copied `drivers/misc/mediatek/lcm/acer_t482l_ili9881/` from
+  `kernels/acer-4.9` into `kernels/acer-4.19` on branch `port/acer-common`
+  and removed the 5 unsupported `backlight_cust` field assignments in
+  `acer_t482l_ili9881.c`.
+- Verified `drivers/misc/mediatek/lcm/Makefile` and
+  `drivers/misc/mediatek/video/mt6765/videox/disp_lcm.c` (`disp_lcm_probe`):
+  - Setting `CONFIG_CUSTOM_KERNEL_LCM="jd9365_dy080018_iwxim31a_a1_wxga_boe8 acer_t482l_ili9881"`
+    compiles both panel drivers and defines both preprocessor macros.
+  - When `_lcm_count() > 1`, `disp_lcm_probe()` iterates `lcm_driver_list[]`
+    and selects the driver matching `plcm_name` supplied by LK
+    (`jd9365_dy080018_iwxim31a_a1_wxga_boe8` or
+    `ili9881_bns080h030hd981d31d_wxga_hsd8`).
+- Updated `mt65xx_lcm_list.h` and `mt65xx_lcm_list.c` to conditionally
+  declare and register both `jd9365_dy080018_iwxim31a_a1_wxga_boe8_lcm_drv`
+  and `acer_t482l_ili9881_lcm_drv` in `lcm_driver_list[]`.
+- Updated `arch/arm64/configs/acer_t482l_defconfig` with both panels in
+  `CONFIG_CUSTOM_KERNEL_LCM` and built `build/common` with `-j10`
+  (`exit 0`, 2m26s, `Image.gz` 12M, 11 modules).
+- Verified via `llvm-nm` that `build/common/vmlinux` links both
+  `acer_t482l_ili9881_lcm_drv` and
+  `jd9365_dy080018_iwxim31a_a1_wxga_boe8_lcm_drv` in `lcm_driver_list`.
+- Initial Step 4 parity notes (4.9 vs 4.19 `acer_t482l_defconfig`):
+  - `mtk_gslX680.h` SHA256 is identical (`1c3294146c7ea85339703b57e39d83fe7e2965aca1b5feda8939ff723120a0d9`).
+  - Camera (`ov8858_mipi_raw`, `gc2385_mipi_raw`) and accelerometer/ALSPS
+    are enabled in both.
+  - Audio PA: 4.9 enables `CONFIG_SND_SOC_AW87519=y`, whereas 4.19
+    `acer_t482l_defconfig` has `# CONFIG_SND_SOC_AW87519 is not set`
+    (driver exists at `sound/soc/mediatek/aw87519/`).
+- Next: Step 4 — finish 4.9 vs 4.19 hardware parity audit (touch `mtk_tpd.c`,
+  AW87519 audio PA, battery/charger, Wi-Fi/BT, memory/CMA).
+
+### 2026-12-30 — Test target note (LineageOS 17)
+
+- User is flashing LineageOS 17 (with inbuilt 4.9 kernel) as the initial
+  hardware test target for the common 4.19.325 kernel.
+- Implications to verify before/during testing: DTB compatibility when
+  swapping `Image.gz` into the LOS 17 boot image, and whether LOS 17 relies
+  on any external 4.9 vendor `.ko` modules.
+
+### 2026-12-30 — Baseline build & config/ABI audit (Step 2)
+
+- Configured `acer_t482l_defconfig` out-of-tree in `build/baseline` and
+  built `Image.gz` (12M), `vmlinux` (42M), `Module.symvers` (675K), and 11
+  modules (`exit 0`, 2m52s).
+- Build warnings observed:
+  - Kconfig: `MTK_SECURE_MEM_SUPPORT` unmet direct dependencies (selected by
+    `MTK_ANDROID_DEFAULT_SETTING`).
+  - Modpost: 1 section mismatch; duplicate symbol exports in
+    `mt6359_battery` (`US720RY_NTC_TEMP`) and `mt6359-accdet`
+    (`accdet_read_audio_res`, `accdet_late_init`, due to
+    `CONFIG_SND_SOC_MT6357_ACCDET=y` + `CONFIG_SND_SOC_MT6359_ACCDET=m`).
+- Panel bias (`lcm_pmic.c`) audit:
+  - Both `kernels/acer-4.19` and `kernels/acer-4.9` guard real
+    `dsv_pos`/`dsv_neg` regulator calls behind
+    `CONFIG_RT5081_PMU_DSV || CONFIG_MT6370_PMU_DSV`.
+  - Neither flag is set in `build/baseline/.config` OR in the 4.9 reference
+    `kernels/acer-4.9/arch/arm64/configs/acer_t482l_defconfig`. Thus, the
+    `return 0` stubs in `lcm_pmic.c` match the 4.9 hardware reference.
+- Touch selector audit in `build/baseline/.config`:
+  - `CONFIG_TOUCHSCREEN_MTK_GSLX68X=y` and
+    `# CONFIG_TOUCHSCREEN_HIMAX_CHIPSET_8789P1_8185P3 is not set`, matching
+    4.9 (`GTP_RST_PORT=0`, `GTP_INT_PORT=1`).
+- Donor CI & packaging audit (`.github/workflows/build.yml`,
+  `anykernel/anykernel.sh`):
+  - `anykernel.sh` performs a kernel-only swap (`magiskboot unpack`/`repack`
+    replacing only `Image.gz`), preserving the target boot image's ramdisk
+    and DTB.
+- Vendor `.ko` ABI audit (`scripts/acer_t482l_vendor_ko_syms.txt` vs
+  `build/baseline/Module.symvers`):
+  - `CONFIG_MODVERSIONS=y`, `# CONFIG_MODULE_FORCE_LOAD is not set`.
+  - All 9 listed vendor modules have CRC diffs against baseline
+    `Module.symvers` (e.g. `wmt_drv.ko`: 152/244 exact, 92 CRC diffs;
+    `wlan_drv_gen4m.ko`: 159/303 exact, 122 CRC diffs, 22 in `wmt_drv.ko`;
+    `bt_drv_connac1x.ko`: 58/102 exact, 25 CRC diffs, 19 in `wmt_drv.ko`;
+    `fpsgo.ko`: 56/59 exact, 3 CRC diffs). Note for Step 5/6 when testing
+    against stock vendor modules.
+- Next: Step 3 — port `acer_t482l_ili9881` into `port/acer-common` and
+  investigate dual-panel (JD9365 + ILI9881) coexistence in a single build.
+
+### 2026-12-30 — Local workspace & toolchain setup (Step 1)
+
+- Cloned `kernel_acer_t482l` (`upstream-4.19.325`, HEAD `3238d420c`) into
+  `kernels/acer-4.19` and created branch `port/acer-common`.
+- Cloned `acer-one-8-t482l-kernel-4.9` (HEAD `ff358b0f0`) into `kernels/acer-4.9`.
+- Downloaded and extracted AOSP Clang `r383902` (11.0.1) into
+  `toolchains/clang-r383902/`.
+- Verified host `aarch64-linux-gnu-as` and `arm-linux-gnueabihf-as` (GNU Binutils 2.46)
+  and created `toolchains/clang-tools/as -> /usr/bin/aarch64-linux-gnu-as`.
+- Build policy: use `-j10` (10 parallel jobs, not all 14 cores) for local builds
+  going forward (initial baseline build was already started with `-j14`).
+- Next: Step 2 — run the baseline `acer_t482l_defconfig` out-of-tree build
+  (`build/baseline`) and audit config/warnings.
+
+### 2026-12-30 — Scope update & local restart
+
+- Updated project goal: focus on a common Linux 4.19.325 kernel source tree
+  supporting both Acer One 8 T4-82L variants, rather than OxygenOS 16
+  specifically.
+- Recorded loss of the prior server (`~/acer-oos16`), toolchains, builds, and
+  extracted ROM/stock images; reset workspace to local
+  `/run/media/ikaris/Workspace/kernel-4.19`.
+- Replaced the server-dependent resume steps with a fresh local roadmap
+  while preserving all prior technical findings for reference.
+
+### Clarification of earlier notes
+
+The copied ILI9881 driver does not call an elink,lcm lookup or
+lcm_init_gpios. Earlier suggestions about that lookup were incorrect.
+The real code uses the display utility reset callback and bias helpers.
+Absence of a searched DT string alone is insufficient to diagnose a fault.

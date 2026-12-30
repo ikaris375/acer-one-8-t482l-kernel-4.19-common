@@ -3091,6 +3091,7 @@ static int clk_mt6761_scpsys_probe(struct platform_device *pdev)
 
 static const struct of_device_id of_match_clk_mt6761_scpsys[] = {
 	{ .compatible = "mediatek,mt6761-scpsys", },
+	{ .compatible = "mediatek,scpsys", },
 	{}
 };
 

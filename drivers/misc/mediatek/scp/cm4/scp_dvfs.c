@@ -590,6 +590,7 @@ void wait_scp_dvfs_init_done(void)
 		if (count > 3000) {
 			pr_err("SCP dvfs driver init fail\n");
 			WARN_ON(1);
+			return;
 		}
 	}
 }
@@ -601,6 +602,11 @@ int scp_pll_ctrl_set(unsigned int pll_ctrl_flag, unsigned int pll_sel)
 	int ret = 0;
 
 	pr_debug("%s(%d, %d)\n", __func__, pll_ctrl_flag, pll_sel);
+
+	if (!mt_scp_pll) {
+		pr_err("%s: mt_scp_pll is NULL (scp_dvfs not probed)\n", __func__);
+		return -ENODEV;
+	}
 
 	if (pll_sel != CLK_26M) {
 		idx = scp_get_freq_idx(pll_sel);

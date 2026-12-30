@@ -456,6 +456,8 @@ int mt_cpufreq_dts_map(void)
 
 	/* apmixed */
 	node = of_find_compatible_node(NULL, NULL, APMIXED_NODE);
+	if (!node)
+		node = of_find_compatible_node(NULL, NULL, "mediatek,apmixed");
 	if (GEN_DB_ON(!node, "APMIXED Not Found"))
 		return -ENODEV;
 
@@ -499,8 +501,9 @@ unsigned int _mt_cpufreq_get_cpu_level(void)
 	}
 	efuse_cell = nvmem_cell_get(&pdev->dev, "efuse_segment_cell");
 	if (IS_ERR(efuse_cell)) {
-		tag_pr_info("@%s: cannot get efuse_cell\n", __func__);
-		return PTR_ERR(efuse_cell);
+		tag_pr_info("@%s: cannot get efuse_cell, using default lv\n",
+			    __func__);
+		return 0;
 	}
 
 	efuse_buf = (unsigned int *)nvmem_cell_read(efuse_cell, &efuse_len);

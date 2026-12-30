@@ -2902,6 +2902,9 @@ static const struct of_device_id of_slave_match_tbl[] = {
 		.compatible = "mediatek,mt6357",
 		.data = &pmic_mt6357,
 	}, {
+		.compatible = "mediatek,mt_pmic",
+		.data = &pmic_mt6357,
+	}, {
 		.compatible = "mediatek,mt6359",
 		.data = &pmic_mt6359,
 	}, {
@@ -3063,6 +3066,9 @@ static const struct of_device_id of_pwrap_match_tbl[] = {
 		.compatible = "mediatek,mt6761-pwrap",
 		.data = &pwrap_mt6761,
 	}, {
+		.compatible = "mediatek,pwrap",
+		.data = &pwrap_mt6761,
+	}, {
 		.compatible = "mediatek,mt6765-pwrap",
 		.data = &pwrap_mt6765,
 	}, {
@@ -3114,11 +3120,18 @@ static int pwrap_probe(struct platform_device *pdev)
 	u32 rdata;
 	struct pmic_wrapper *wrp;
 	struct device_node *np = pdev->dev.of_node;
+	struct device_node *pmic_np = NULL;
 	const struct of_device_id *of_slave_id = NULL;
 	struct resource *res;
+	bool is_legacy_pwrap = of_device_is_compatible(np, "mediatek,pwrap");
 
-	if (np->child)
+	if (np->child) {
 		of_slave_id = of_match_node(of_slave_match_tbl, np->child);
+	} else if (is_legacy_pwrap) {
+		pmic_np = of_find_compatible_node(NULL, NULL, "mediatek,mt_pmic");
+		if (pmic_np)
+			of_slave_id = of_match_node(of_slave_match_tbl, pmic_np);
+	}
 
 	if (!of_slave_id) {
 		dev_dbg(&pdev->dev, "slave pmic should be defined in dts\n");
@@ -3136,6 +3149,8 @@ static int pwrap_probe(struct platform_device *pdev)
 	wrp->dev = &pdev->dev;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pwrap");
+	if (!res && is_legacy_pwrap)
+		res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	wrp->base = devm_ioremap_resource(wrp->dev, res);
 	if (IS_ERR(wrp->base))
 		return PTR_ERR(wrp->base);
@@ -3144,9 +3159,13 @@ static int pwrap_probe(struct platform_device *pdev)
 		wrp->rstc = devm_reset_control_get(wrp->dev, "pwrap");
 		if (IS_ERR(wrp->rstc)) {
 			ret = PTR_ERR(wrp->rstc);
-			dev_dbg(wrp->dev,
-				"cannot get pwrap reset: %d\n", ret);
-			return ret;
+			if (is_legacy_pwrap) {
+				wrp->rstc = NULL;
+			} else {
+				dev_dbg(wrp->dev,
+					"cannot get pwrap reset: %d\n", ret);
+				return ret;
+			}
 		}
 	}
 
@@ -3169,36 +3188,53 @@ static int pwrap_probe(struct platform_device *pdev)
 
 	wrp->clk_spi = devm_clk_get(wrp->dev, "spi");
 	if (IS_ERR(wrp->clk_spi)) {
-		dev_dbg(wrp->dev, "failed to get clock: %ld\n",
-			PTR_ERR(wrp->clk_spi));
-		return PTR_ERR(wrp->clk_spi);
+		if (is_legacy_pwrap) {
+			wrp->clk_spi = NULL;
+		} else {
+			dev_dbg(wrp->dev, "failed to get clock: %ld\n",
+				PTR_ERR(wrp->clk_spi));
+			return PTR_ERR(wrp->clk_spi);
+		}
 	}
 
 	wrp->clk_wrap = devm_clk_get(wrp->dev, "wrap");
 	if (IS_ERR(wrp->clk_wrap)) {
-		dev_dbg(wrp->dev, "failed to get clock: %ld\n",
-			PTR_ERR(wrp->clk_wrap));
-		return PTR_ERR(wrp->clk_wrap);
+		if (is_legacy_pwrap) {
+			wrp->clk_wrap = NULL;
+		} else {
+			dev_dbg(wrp->dev, "failed to get clock: %ld\n",
+				PTR_ERR(wrp->clk_wrap));
+			return PTR_ERR(wrp->clk_wrap);
+		}
 	}
 
 	if (HAS_CAP(wrp->master->caps, PWRAP_CAP_ULPOSC_CLK)) {
 		wrp->clk_ulposc = devm_clk_get(wrp->dev, "ulposc");
 		if (IS_ERR(wrp->clk_ulposc)) {
-			dev_dbg(wrp->dev, "failed to get clock: %ld\n",
-				PTR_ERR(wrp->clk_ulposc));
-			return PTR_ERR(wrp->clk_ulposc);
+			if (is_legacy_pwrap) {
+				wrp->clk_ulposc = NULL;
+			} else {
+				dev_dbg(wrp->dev, "failed to get clock: %ld\n",
+					PTR_ERR(wrp->clk_ulposc));
+				return PTR_ERR(wrp->clk_ulposc);
+			}
 		}
 	}
 
-	ret = clk_prepare_enable(wrp->clk_spi);
-	if (ret)
-		return ret;
+	if (wrp->clk_spi) {
+		ret = clk_prepare_enable(wrp->clk_spi);
+		if (ret)
+			return ret;
+	}
 
-	ret = clk_prepare_enable(wrp->clk_wrap);
-	if (ret)
-		goto err_out1;
+	if (wrp->clk_wrap) {
+		ret = clk_prepare_enable(wrp->clk_wrap);
+		if (ret)
+			goto err_out1;
+	}
 
-	if (HAS_CAP(wrp->master->caps, PWRAP_CAP_ULPOSC_CLK)) {
+	if (HAS_CAP(wrp->master->caps, PWRAP_CAP_ULPOSC_CLK) &&
+	    wrp->clk_ulposc) {
 		ret = clk_prepare_enable(wrp->clk_ulposc);
 		if (ret)
 			goto err_out2;

@@ -557,7 +557,7 @@ static void msdc_dump_clock_sts_core(char **buff, unsigned long *size,
 	char *buf_ptr = buffer;
 	unsigned int reg_value;
 
-	if (topckgen_base) {
+	if (!IS_ERR_OR_NULL(topckgen_base)) {
 		regmap_read(topckgen_base, 0x70, &reg_value);
 		buf_ptr += sprintf(buf_ptr,
 		" topckgen 0x%x(should bit[1:0]=01b, bit[7]=0, bit[10:8]=001b, bit[15]=0), bit[18:16]=001b, bit[23]=0\n",
@@ -571,7 +571,7 @@ static void msdc_dump_clock_sts_core(char **buff, unsigned long *size,
 #endif
 	}
 
-	if (infracfg_ao_base) {
+	if (!IS_ERR_OR_NULL(infracfg_ao_base)) {
 		regmap_read(infracfg_ao_base, 0x94, &reg_value);
 		buf_ptr += sprintf(buf_ptr,
 		" infracfg_ao 0x%x(should bit[2]=0b,bit[4]=0b)\n", reg_value);
@@ -1205,6 +1205,9 @@ int msdc_of_parse(struct platform_device *pdev, struct mmc_host *mmc)
 		pwrap_node = of_parse_phandle(pdev->dev.of_node,
 			"mediatek,pwrap-regmap", 0);
 		if (!pwrap_node)
+			pwrap_node = of_find_compatible_node(NULL, NULL,
+				"mediatek,pwrap");
+		if (!pwrap_node)
 			return -ENODEV;
 
 		regmap = pwrap_node_to_regmap(pwrap_node);
@@ -1323,6 +1326,9 @@ int msdc_dt_init(struct platform_device *pdev, struct mmc_host *mmc)
 	static char const * const ioconfig_names[] = {
 		MSDC0_IOCFG_NAME, MSDC1_IOCFG_NAME
 	};
+	static char const * const ioconfig_names_49[] = {
+		"mediatek,iocfg_0", "mediatek,iocfg_2"
+	};
 	struct device_node *np;
 #endif
 
@@ -1341,7 +1347,14 @@ int msdc_dt_init(struct platform_device *pdev, struct mmc_host *mmc)
 
 	if (msdc_io_cfg_bases[id] == NULL) {
 		np = of_find_compatible_node(NULL, NULL, ioconfig_names[id]);
-		msdc_io_cfg_bases[id] = of_iomap(np, 0);
+
+		if (!np)
+			np = of_find_compatible_node(NULL, NULL,
+						     ioconfig_names_49[id]);
+		if (np) {
+			msdc_io_cfg_bases[id] = of_iomap(np, 0);
+			of_node_put(np);
+		}
 		pr_debug("of_iomap for MSDC%d IOCFG base @ 0x%p\n",
 			id, msdc_io_cfg_bases[id]);
 	}
@@ -1351,8 +1364,13 @@ int msdc_dt_init(struct platform_device *pdev, struct mmc_host *mmc)
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 			"topckgen");
 		if (IS_ERR(topckgen_base))
+			topckgen_base = syscon_regmap_lookup_by_compatible(
+				"mediatek,topckgen");
+		if (IS_ERR(topckgen_base)) {
 			pr_info("regmap of topckgen base @ 0x%p\n",
 				topckgen_base);
+			topckgen_base = NULL;
+		}
 	}
 
 	if (infracfg_ao_base == NULL) {
@@ -1360,8 +1378,13 @@ int msdc_dt_init(struct platform_device *pdev, struct mmc_host *mmc)
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 			"infracfg");
 		if (IS_ERR(infracfg_ao_base))
+			infracfg_ao_base = syscon_regmap_lookup_by_compatible(
+				"mediatek,infracfg_ao");
+		if (IS_ERR(infracfg_ao_base)) {
 			pr_info("regmap of infracfg_ao base @ 0x%p\n",
 				infracfg_ao_base);
+			infracfg_ao_base = NULL;
+		}
 	}
 
 #endif

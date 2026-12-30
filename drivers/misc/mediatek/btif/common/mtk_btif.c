@@ -3275,9 +3275,15 @@ static int BTIF_init(void)
 		BTIF_ERR_FUNC("BTIF pdriver_create_file failed, ret(%d)\n",
 				i_ret);
 
-	/* we keep waiting because KE happens if probe function is not called. */
-	while (btif_probed == 0)
-		msleep(500);
+	/* Avoid infinite deadlock if probe is deferred on early initcalls */
+	{
+		int wait_cnt = 0;
+
+		while (btif_probed == 0 && wait_cnt++ < 20)
+			msleep(50);
+		if (btif_probed == 0)
+			BTIF_ERR_FUNC("btif_probed still 0, continuing without blocking init\n");
+	}
 
 /*SW init*/
 	for (index = 0; index < BTIF_PORT_NR; index++) {
@@ -3624,7 +3630,7 @@ void btif_do_gettimeofday(struct timespec64 *tv)
 }
 /*---------------------------------------------------------------------------*/
 
-module_init(BTIF_init);
+late_initcall(BTIF_init);
 module_exit(BTIF_exit);
 
 /*---------------------------------------------------------------------------*/

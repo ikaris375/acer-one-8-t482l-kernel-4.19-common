@@ -473,6 +473,7 @@ int mtk_build_eint(struct mtk_pinctrl *hw, struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node, *node;
 	struct resource *res;
+	int ret;
 
 	if (!IS_ENABLED(CONFIG_EINT_MTK))
 		return 0;
@@ -489,7 +490,8 @@ int mtk_build_eint(struct mtk_pinctrl *hw, struct platform_device *pdev)
 				IORESOURCE_MEM, "eint");
 		if (!res) {
 			dev_err(&pdev->dev, "Unable to get eint resource\n");
-			return -ENODEV;
+			ret = -ENODEV;
+			goto err_free;
 		}
 
 		hw->eint->base = devm_ioremap_resource(&pdev->dev, res);
@@ -499,31 +501,63 @@ int mtk_build_eint(struct mtk_pinctrl *hw, struct platform_device *pdev)
 	#else
 		node = of_find_node_by_name(NULL, "eint");
 	#endif /* CONFIG_MACH_MT6739 */
-		if (!node)
-			return -ENODEV;
-		hw->eint->base = of_iomap(node, 0);
-		of_node_put(node);
+		if (node) {
+			hw->eint->base = of_iomap(node, 0);
+			of_node_put(node);
+		}
+		if (!hw->eint->base) {
+			res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+			if (res)
+				hw->eint->base = ioremap(res->start,
+							 resource_size(res));
+			else
+				hw->eint->base = of_iomap(np, 0);
+		}
 	}
 
-	if (hw->eint->base == NULL)
-		return -ENOMEM;
+	if (hw->eint->base == NULL) {
+		dev_err(&pdev->dev, "eint of_iomap returned NULL\n");
+		ret = -ENOMEM;
+		goto err_free;
+	}
 
-	if (IS_ERR(hw->eint->base))
-		return PTR_ERR(hw->eint->base);
+	if (IS_ERR(hw->eint->base)) {
+		ret = PTR_ERR(hw->eint->base);
+		dev_err(&pdev->dev, "eint ioremap failed: %d\n", ret);
+		goto err_free;
+	}
 
 	hw->eint->irq = irq_of_parse_and_map(np, 0);
-	if (!hw->eint->irq)
-		return -EINVAL;
+	if (!hw->eint->irq) {
+		dev_err(&pdev->dev, "eint irq_of_parse_and_map failed\n");
+		ret = -EINVAL;
+		goto err_free;
+	}
 
-	if (!hw->soc->eint_hw)
-		return -ENODEV;
+	if (!hw->soc->eint_hw) {
+		dev_err(&pdev->dev, "eint_hw is NULL\n");
+		ret = -ENODEV;
+		goto err_free;
+	}
 
 	hw->eint->dev = &pdev->dev;
 	hw->eint->hw = hw->soc->eint_hw;
 	hw->eint->pctl = hw;
 	hw->eint->gpio_xlate = &mtk_eint_xt;
 
-	return mtk_eint_do_init(hw->eint);
+	ret = mtk_eint_do_init(hw->eint);
+	if (ret) {
+		dev_err(&pdev->dev, "mtk_eint_do_init failed: %d\n", ret);
+		goto err_free;
+	}
+
+	dev_info(&pdev->dev, "eint initialized irq=%d\n", hw->eint->irq);
+	return 0;
+
+err_free:
+	devm_kfree(hw->dev, hw->eint);
+	hw->eint = NULL;
+	return ret;
 }
 EXPORT_SYMBOL_GPL(mtk_build_eint);
 

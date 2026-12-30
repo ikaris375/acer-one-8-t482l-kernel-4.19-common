@@ -408,6 +408,13 @@ unsigned int mt_gpufreq_voltage_enable_set(unsigned int enable)
 	gpufreq_pr_debug("@%s: begin, enable = %d, g_volt_enable_state = %d\n",
 		__func__, enable, g_volt_enable_state);
 
+	if (!g_pmic) {
+		gpufreq_pr_info("@%s: gpufreq not probed yet (g_pmic is NULL)\n",
+				__func__);
+		mutex_unlock(&mt_gpufreq_lock);
+		return -EPROBE_DEFER;
+	}
+
 	if (g_DVFS_is_paused_by_ptpod && enable == 0) {
 		gpufreq_pr_info("@%s: DVFS is paused by PTPOD\n", __func__);
 		mutex_unlock(&mt_gpufreq_lock);
@@ -1613,8 +1620,9 @@ static void __mt_gpufreq_set_fixed_volt(int fixed_volt)
 	gpufreq_pr_debug("@%s: now, g_fixed_freq = %d, g_fixed_volt = %d\n",
 			__func__, g_fixed_freq, g_fixed_volt);
 
-	regulator_set_voltage(g_pmic->reg_vcore, g_fixed_volt * 10,
-		g_fixed_volt * 10 + 125);
+	if (g_pmic->reg_vcore)
+		regulator_set_voltage(g_pmic->reg_vcore, g_fixed_volt * 10,
+			g_fixed_volt * 10 + 125);
 
 	g_cur_opp_volt = g_fixed_volt;
 	g_cur_opp_vsram_volt =
@@ -1774,7 +1782,9 @@ static unsigned int __mt_gpufreq_get_cur_volt(void)
 
 	if (g_volt_enable_state) {
 		/* WARRNING: regulator_get_voltage prints uV */
-		volt = regulator_get_voltage(g_pmic->reg_vcore) / 10;
+		volt = g_pmic->reg_vcore ?
+			(regulator_get_voltage(g_pmic->reg_vcore) / 10) :
+			g_cur_opp_volt;
 	}
 
 	gpufreq_pr_debug("@%s: volt = %d\n", __func__, volt);
@@ -2225,19 +2235,22 @@ static int __mt_gpufreq_pdrv_probe(struct platform_device *pdev)
 #ifdef CONFIG_MTK_DEVINFO
 	efuse_cell = nvmem_cell_get(&pdev->dev, "efuse_segment_cell");
 	if (IS_ERR(efuse_cell)) {
-		gpufreq_perr("@%s: cannot get efuse_cell\n", __func__);
-		return PTR_ERR(efuse_cell);
+		gpufreq_perr("@%s: cannot get efuse_cell, using default\n",
+			__func__);
+		g_efuse_id = 0;
+	} else {
+		efuse_buf = (unsigned int *)nvmem_cell_read(efuse_cell,
+			&efuse_len);
+		nvmem_cell_put(efuse_cell);
+		if (IS_ERR(efuse_buf)) {
+			gpufreq_perr("@%s: cannot get efuse_buf, using default\n",
+				__func__);
+			g_efuse_id = 0;
+		} else {
+			g_efuse_id = *efuse_buf;
+			kfree(efuse_buf);
+		}
 	}
-
-	efuse_buf = (unsigned int *)nvmem_cell_read(efuse_cell, &efuse_len);
-	nvmem_cell_put(efuse_cell);
-	if (IS_ERR(efuse_buf)) {
-		gpufreq_perr("@%s: cannot get efuse_buf\n", __func__);
-		return PTR_ERR(efuse_buf);
-	}
-
-	g_efuse_id = *efuse_buf;
-	kfree(efuse_buf);
 #else
 	g_efuse_id = 0x0;
 #endif /* CONFIG_MTK_DEVINFO */
@@ -2264,8 +2277,15 @@ static int __mt_gpufreq_pdrv_probe(struct platform_device *pdev)
 
 	g_pmic->reg_vcore = devm_regulator_get_optional(&pdev->dev, "vcore");
 	if (IS_ERR(g_pmic->reg_vcore)) {
-		gpufreq_perr("@%s: cannot get VCORE\n", __func__);
-		return PTR_ERR(g_pmic->reg_vcore);
+		int err = PTR_ERR(g_pmic->reg_vcore);
+
+		gpufreq_perr("@%s: cannot get VCORE (%d)\n", __func__, err);
+		if (err == -EPROBE_DEFER) {
+			kfree(g_pmic);
+			g_pmic = NULL;
+			return err;
+		}
+		g_pmic->reg_vcore = NULL;
 	}
 
 #ifdef CONFIG_MTK_STATIC_POWER
@@ -2298,6 +2318,9 @@ static int __mt_gpufreq_pdrv_probe(struct platform_device *pdev)
 	/* init APMIXED base address */
 	apmixed_node = of_find_compatible_node(NULL, NULL,
 					"mediatek,mt6761-apmixedsys");
+	if (!apmixed_node)
+		apmixed_node = of_find_compatible_node(NULL, NULL,
+						"mediatek,apmixed");
 	g_apmixed_base = of_iomap(apmixed_node, 0);
 	if (!g_apmixed_base) {
 		gpufreq_perr("@%s: APMIXED iomap failed", __func__);

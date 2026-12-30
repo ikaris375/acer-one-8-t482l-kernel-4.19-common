@@ -1326,10 +1326,19 @@ static const struct of_device_id of_match_clk_mt6761[] = {
 		.compatible = "mediatek,mt6761-apmixedsys",
 		.data = clk_mt6761_apmixed_probe,
 	}, {
+		.compatible = "mediatek,apmixed",
+		.data = clk_mt6761_apmixed_probe,
+	}, {
 		.compatible = "mediatek,mt6761-topckgen",
 		.data = clk_mt6761_top_probe,
 	}, {
+		.compatible = "mediatek,topckgen",
+		.data = clk_mt6761_top_probe,
+	}, {
 		.compatible = "mediatek,mt6761-infracfg",
+		.data = clk_mt6761_ifr_probe,
+	}, {
+		.compatible = "mediatek,infracfg_ao",
 		.data = clk_mt6761_ifr_probe,
 	}, {
 		/* sentinel */

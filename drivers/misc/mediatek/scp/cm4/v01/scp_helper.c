@@ -2144,7 +2144,7 @@ static int __init scp_late_init(void)
 #endif
 #endif
 
-device_initcall_sync(scp_init);
+late_initcall_sync(scp_init);
 module_exit(scp_exit);
 #if ENABLE_SCP_EMI_PROTECTION
 #ifndef CONFIG_MTK_EMI_LEGACY

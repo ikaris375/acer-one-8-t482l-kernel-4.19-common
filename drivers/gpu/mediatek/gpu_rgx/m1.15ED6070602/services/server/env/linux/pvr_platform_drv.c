@@ -338,5 +338,5 @@ static void __exit pvr_exit(void)
 	DRM_DEBUG_DRIVER("done\n");
 }
 
-late_initcall(pvr_init);
+late_initcall_sync(pvr_init);
 module_exit(pvr_exit);

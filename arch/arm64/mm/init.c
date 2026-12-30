@@ -64,6 +64,13 @@ EXPORT_SYMBOL_GPL(kimage_vaddr);
 s64 memstart_addr __ro_after_init = -1;
 phys_addr_t arm64_dma_phys_limit __ro_after_init;
 
+#ifdef CONFIG_MICROTRUST_TEE_SUPPORT
+phys_addr_t teei_low_mem_pa __read_mostly;
+EXPORT_SYMBOL(teei_low_mem_pa);
+phys_addr_t soter_capi_pa __read_mostly;
+EXPORT_SYMBOL(soter_capi_pa);
+#endif
+
 #ifdef CONFIG_BLK_DEV_INITRD
 static int __init early_initrd(char *p)
 {
@@ -475,6 +482,21 @@ void __init arm64_memblock_init(void)
 #endif
 
 	early_init_fdt_scan_reserved_mem();
+
+#ifdef CONFIG_MICROTRUST_TEE_SUPPORT
+	teei_low_mem_pa = memblock_alloc_range(SZ_2M, PAGE_SIZE,
+					       0x40000000ULL, 0x80000000ULL,
+					       MEMBLOCK_NONE);
+	if (teei_low_mem_pa)
+		pr_info("TEEI low mem reserved at %pa\n", &teei_low_mem_pa);
+	soter_capi_pa = memblock_alloc_range(SZ_2M, PAGE_SIZE,
+					     0x40000000ULL, 0x90000000ULL,
+					     MEMBLOCK_NONE);
+	if (soter_capi_pa) {
+		memblock_remove(soter_capi_pa, SZ_2M);
+		pr_info("TEEI soter capi mem reserved at %pa\n", &soter_capi_pa);
+	}
+#endif
 
 	/* 4GB maximum for 32-bit only capable devices */
 	if (IS_ENABLED(CONFIG_ZONE_DMA32))
