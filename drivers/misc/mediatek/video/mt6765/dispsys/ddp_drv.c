@@ -539,6 +539,13 @@ static int disp_probe(struct platform_device *pdev)
 		return -EPROBE_DEFER;
 	}
 #endif
+#if IS_ENABLED(CONFIG_MTK_CMDQ_V3)
+	/* Do not map display registers until CMDQ can allocate backup slots. */
+	if (!cmdq_core_slots_ready()) {
+		dev_info_once(&pdev->dev, "waiting for CMDQ backup slots");
+		return -EPROBE_DEFER;
+	}
+#endif
 	if (disp_probe_cnt != 0)
 		return 0;
 	pr_info("disp driver(1) disp_probe begin\n");

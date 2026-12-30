@@ -581,6 +581,13 @@ int disp_pwm_set_backlight_cmdq(enum disp_pwm_id_t id,
 		return -EFAULT;
 	}
 
+	/* LED shutdown can run before the display registers are mapped. */
+	reg_base = pwm_get_reg_base(id);
+	if (!reg_base) {
+		pr_warn_once("display PWM %#x unavailable before mapping\n", id);
+		return -ENODEV;
+	}
+
 	index = index_of_pwm(id);
 
 	/* we have to change backlight after config init */
@@ -609,11 +616,7 @@ int disp_pwm_set_backlight_cmdq(enum disp_pwm_id_t id,
 			level_1024 = 0;
 
 		level_1024 = disp_pwm_level_remap(id, level_1024);
-	
-		reg_base = pwm_get_reg_base(id);
-		
 
-		
 		if (level_1024 > 0) {
 			/*
 			 * Cold-starting the backlight boost IC from off (0) at

@@ -67,6 +67,7 @@ static int clk_mt6761_vcodec_probe(struct platform_device *pdev)
 
 static const struct of_device_id of_match_clk_mt6761_vcodec[] = {
 	{ .compatible = "mediatek,mt6761-vcodecsys", },
+	{ .compatible = "mediatek,venc_gcon", },
 	{}
 };
 

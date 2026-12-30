@@ -278,13 +278,19 @@ static struct irq_chip mtk_eint_irq_chip = {
 
 static unsigned int mtk_eint_hw_init(struct mtk_eint *eint)
 {
+	struct device_node *np = eint->dev->of_node;
+	bool legacy_mt6761 = of_device_is_compatible(np, "mediatek,mt6761-pinctrl") &&
+		of_property_read_bool(np, "mediatek,pctl-regmap") &&
+		!of_property_read_bool(np, "reg_bases");
 	void __iomem *dom_en = eint->base + eint->regs->dom_en;
 	void __iomem *mask_set = eint->base + eint->regs->mask_set;
 	unsigned int i;
 
 	for (i = 0; i < eint->hw->ap_num; i += 32) {
 		writel(0xffffffff, dom_en);
-		writel(0xffffffff, mask_set);
+		/* The MT6761 4.9 BSP preserves the bootloader's EINT masks. */
+		if (!legacy_mt6761)
+			writel(0xffffffff, mask_set);
 		dom_en += 4;
 		mask_set += 4;
 	}
@@ -490,6 +496,8 @@ int mtk_eint_do_init(struct mtk_eint *eint)
 		return -ENOMEM;
 
 	mtk_eint_hw_init(eint);
+	dev_info(eint->dev, "EINT hardware initialized, mapping %u lines\n",
+		 eint->hw->ap_num);
 	for (i = 0; i < eint->hw->ap_num; i++) {
 		int virq = irq_create_mapping(eint->domain, i);
 

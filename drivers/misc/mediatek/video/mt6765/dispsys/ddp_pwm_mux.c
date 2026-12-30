@@ -103,38 +103,27 @@ enum DDP_CLK_ID disp_pwm_get_clkid(unsigned int clk_req)
 
 static int disp_pwm_get_muxbase(void)
 {
-	int ret = 0;
 	struct device_node *node;
 
-	if (disp_pmw_mux_base != NULL) {
-		pr_debug("[PWM]TOPCKGEN node exist");
+	if (disp_pmw_mux_base)
 		return 0;
-	}
 
 	node = of_find_compatible_node(NULL, NULL, DTSI_TOPCKGEN);
+#if defined(CONFIG_MACH_MT6761)
+	if (!node && of_machine_is_compatible("mediatek,MT6761"))
+		node = of_find_compatible_node(NULL, NULL, "mediatek,topckgen");
+#endif
 	if (!node) {
-		pr_info("[PWM]DISP find TOPCKGEN node failed\n");
-		return -1;
+		pr_err_once("[PWM] TOPCKGEN node missing\n");
+		return -ENODEV;
 	}
 	disp_pmw_mux_base = of_iomap(node, 0);
+	of_node_put(node);
 	if (!disp_pmw_mux_base) {
-		pr_info("[PWM]DISP TOPCKGEN base failed\n");
-		return -1;
+		pr_err_once("[PWM] TOPCKGEN mapping failed\n");
+		return -ENOMEM;
 	}
-	pr_debug("[PWM]find TOPCKGEN node");
-	return ret;
-}
-
-static unsigned int disp_pwm_get_pwmmux(void)
-{
-	unsigned int regsrc = 0;
-
-	if (MUX_DISPPWM_ADDR != NULL)
-		regsrc = clk_readl(MUX_DISPPWM_ADDR);
-	else
-		pr_info("[PWM]mux addr illegal");
-
-	return regsrc;
+	return 0;
 }
 
 /*
@@ -146,11 +135,14 @@ int disp_pwm_set_pwmmux(unsigned int clk_req)
 {
 	unsigned int reg_before, reg_after;
 	enum DDP_CLK_ID clkid = -1;
+	int ret;
+
+	ret = disp_pwm_get_muxbase();
+	if (ret)
+		return ret;
 
 	clkid = disp_pwm_get_clkid(clk_req);
-
-	disp_pwm_get_muxbase();
-	reg_before = disp_pwm_get_pwmmux();
+	reg_before = clk_readl(MUX_DISPPWM_ADDR);
 
 	pr_debug("[PWM]clk_req=%d clkid=%d", clk_req, clkid);
 
@@ -160,7 +152,7 @@ int disp_pwm_set_pwmmux(unsigned int clk_req)
 		ddp_clk_disable_unprepare(MUX_PWM);
 	}
 
-	reg_after = disp_pwm_get_pwmmux();
+	reg_after = clk_readl(MUX_DISPPWM_ADDR);
 	g_pwm_mux_clock_source = (reg_after>>24) & 0x3;
 	pr_debug("[PWM]PWM_MUX %x->%x", reg_before, reg_after);
 

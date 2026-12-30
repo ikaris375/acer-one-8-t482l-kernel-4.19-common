@@ -19,17 +19,25 @@ struct mt67xx_rng_priv {
 };
 
 
-static void __rng_sec_read(uint32_t *val)
+static int __rng_sec_read(uint32_t *val)
 {
 	struct arm_smccc_res res;
 
 	arm_smccc_smc(MTK_SIP_KERNEL_GET_RND,
 		      MT67XX_RNG_MAGIC, 0, 0, 0, 0, 0, 0, &res);
 
+	/* Never deliver a firmware error response as random data. */
+	if ((s32)res.a0 < 0 && (s32)res.a0 >= SIP_SVC_E_PERMISSION_DENIED &&
+	    !res.a1 && !res.a2 && !res.a3)
+		return -EIO;
+	if (!(res.a0 | res.a1 | res.a2 | res.a3))
+		return -EIO;
+
 	val[0] = res.a0;
 	val[1] = res.a1;
 	val[2] = res.a2;
 	val[3] = res.a3;
+	return 0;
 }
 
 static int mt67xx_rng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
@@ -44,7 +52,8 @@ static int mt67xx_rng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
 	}
 
 	while (max >= get_rnd_size) {
-		__rng_sec_read(val);
+		if (__rng_sec_read(val))
+			return -EIO;
 
 		for (i = 0; i < SMC_RET_NUM; i++) {
 			*(u32 *)buf = val[i];
@@ -62,8 +71,21 @@ static int mt67xx_rng_probe(struct platform_device *pdev)
 {
 	int ret;
 	struct mt67xx_rng_priv *priv;
+	bool legacy = of_device_is_compatible(pdev->dev.of_node, "mediatek,trng");
 
-	pr_info(PFX "driver registered\n");
+	if (legacy) {
+		u32 first[SMC_RET_NUM], second[SMC_RET_NUM];
+
+		if (!of_machine_is_compatible("mediatek,MT6761"))
+			return -ENODEV;
+		/* The MT6761 4.9 driver used the same GET_RND SMC and magic. */
+		if (__rng_sec_read(first) || __rng_sec_read(second) ||
+		    !memcmp(first, second, sizeof(first))) {
+			dev_err(&pdev->dev, "GET_RND startup check failed\n");
+			return -EIO;
+		}
+	}
+
 	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
@@ -71,7 +93,8 @@ static int mt67xx_rng_probe(struct platform_device *pdev)
 	priv->rng.name = KBUILD_MODNAME;
 	priv->rng.read = mt67xx_rng_read;
 	priv->rng.priv = (unsigned long)&pdev->dev;
-	priv->rng.quality = 900;
+	/* Leave entropy credit disabled for the legacy binding. */
+	priv->rng.quality = legacy ? 0 : 900;
 
 	ret = devm_hwrng_register(&pdev->dev, &priv->rng);
 	if (ret) {
@@ -79,11 +102,15 @@ static int mt67xx_rng_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	dev_info(&pdev->dev, "registered GET_RND (legacy=%d)\n", legacy);
 	return 0;
 }
 
 static const struct of_device_id mt67xx_rng_match[] = {
 	{ .compatible = "mediatek,mt67xx-rng", },
+#ifdef CONFIG_MACH_MT6761
+	{ .compatible = "mediatek,trng", },
+#endif
 	{}
 };
 MODULE_DEVICE_TABLE(of, mt67xx_rng_match);

@@ -1729,6 +1729,9 @@ static void *mdp_pool_alloc_impl(struct dma_pool *pool,
 	void *va;
 	dma_addr_t pa;
 
+	if (!pool)
+		return NULL;
+
 	if (atomic_inc_return(cnt) > limit) {
 		/* not use pool, decrease to value before call */
 		atomic_dec(cnt);
@@ -1769,6 +1772,9 @@ void *cmdq_core_alloc_hw_buffer_clt(struct device *dev, size_t size,
 {
 	s32 alloc_cnt, alloc_max = 1 << 10;
 	void *va = NULL;
+
+	if (!dev)
+		return NULL;
 
 	va = mdp_pool_alloc_impl(mdp_rb_pool, dma_handle,
 		&mdp_rb_pool_cnt, mdp_rb_pool_limit);
@@ -5458,6 +5464,12 @@ void cmdq_helper_mbox_clear_pools(void)
 	}
 }
 EXPORT_SYMBOL(cmdq_helper_mbox_clear_pools);
+
+bool cmdq_core_slots_ready(void)
+{
+	return READ_ONCE(mdp_rb_pool) != NULL;
+}
+EXPORT_SYMBOL(cmdq_core_slots_ready);
 
 void cmdq_core_initialize(void)
 {

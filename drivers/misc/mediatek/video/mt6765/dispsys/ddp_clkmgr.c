@@ -247,6 +247,8 @@ int ddp_parse_apmixed_base(void)
 #if defined(CONFIG_MACH_MT6761)
 	node = of_find_compatible_node(NULL, NULL,
 		"mediatek,mt6761-apmixedsys");
+	if (!node && of_machine_is_compatible("mediatek,MT6761"))
+		node = of_find_compatible_node(NULL, NULL, "mediatek,apmixed");
 #elif defined(CONFIG_MACH_MT6765)
 	node = of_find_compatible_node(NULL, NULL,
 		"mediatek,mt6765-apmixedsys");
@@ -258,6 +260,7 @@ int ddp_parse_apmixed_base(void)
 	}
 
 	ddp_apmixed_base = of_iomap(node, 0);
+	of_node_put(node);
 	if (!ddp_apmixed_base) {
 		DDPERR("[DDP_APMIXED] DISP apmixed base failed\n");
 		return -1;

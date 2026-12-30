@@ -183,10 +183,10 @@ static void mt6358_irq_sp_handler(struct mt6397_chip *chip,
 				irqd->reg_width * i + j;
 			virq = irq_find_mapping(chip->irq_domain, hwirq);
 #if DEBUG_PMIC_IRQ
-			dev_info(chip->dev,
+			dev_info_ratelimited(chip->dev,
 				"Reg[0x%x]=0x%x,name=%s,hwirq=%d,type=%d\n",
 				sta_reg, irq_status,
-				irqd->irq_name[hwirq], hwirq,
+				irqd->irq_name[hwirq].name, hwirq,
 				irq_get_trigger_type(virq));
 			if (!strncmp(irqd->irq_name[hwirq].name, "chrdet_edge", 11)) {
 				regmap_write(chip->regmap, sta_reg, BIT(j));

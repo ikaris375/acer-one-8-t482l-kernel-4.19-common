@@ -198,32 +198,43 @@ static void usb_6765_dpidle_request(int mode)
 #define PHY_MODE_BC11_SW_SET 1
 #define PHY_MODE_BC11_SW_CLR 2
 
-void Charger_Detect_Init(void)
+/* Charger detection can run before MUSB or without a PHY on legacy DTs. */
+static DEFINE_MUTEX(bc11_lock);
+static bool bc11_ready;
+static int bc11_pending;
+
+static void mt_usb_bc11_apply(int mode)
 {
 	usb_prepare_enable_clock(true);
-
-	/* wait 50 usec. */
-	udelay(50);
-
-	phy_set_mode_ext(glue->phy, PHY_MODE_USB_DEVICE, PHY_MODE_BC11_SW_SET);
-
+	if (mode == PHY_MODE_BC11_SW_SET)
+		udelay(50);
+	phy_set_mode_ext(glue->phy, PHY_MODE_USB_DEVICE, mode);
+	if (mode == PHY_MODE_BC11_SW_CLR)
+		udelay(1);
 	usb_prepare_enable_clock(false);
+}
 
-	DBG(0, "%s\n", __func__);
+static void mt_usb_bc11_request(int mode)
+{
+	mutex_lock(&bc11_lock);
+	if (bc11_ready) {
+		mt_usb_bc11_apply(mode);
+	} else {
+		bc11_pending = mode;
+		pr_warn_once("MUSB: BC1.2 waiting for USB PHY and clocks\n");
+	}
+	mutex_unlock(&bc11_lock);
+}
+
+void Charger_Detect_Init(void)
+{
+	mt_usb_bc11_request(PHY_MODE_BC11_SW_SET);
 }
 EXPORT_SYMBOL(Charger_Detect_Init);
 
 void Charger_Detect_Release(void)
 {
-	usb_prepare_enable_clock(true);
-
-	phy_set_mode_ext(glue->phy, PHY_MODE_USB_DEVICE, PHY_MODE_BC11_SW_CLR);
-
-	udelay(1);
-
-	usb_prepare_enable_clock(false);
-
-	DBG(0, "%s\n", __func__);
+	mt_usb_bc11_request(PHY_MODE_BC11_SW_CLR);
 }
 EXPORT_SYMBOL(Charger_Detect_Release);
 
@@ -2011,24 +2022,26 @@ static int mt_usb_probe(struct platform_device *pdev)
 #ifdef CONFIG_MTK_MUSB_DUAL_ROLE
 	struct otg_switch_mtk *otg_sx;
 #endif
+	struct phy *phy;
 	int ret = -ENOMEM;
+
+	phy = devm_of_phy_get_by_index(&pdev->dev, np, 0);
+	if (IS_ERR(phy)) {
+		dev_err(&pdev->dev, "USB PHY lookup failed: %ld\n", PTR_ERR(phy));
+		return PTR_ERR(phy);
+	}
 
 	glue = kzalloc(sizeof(*glue), GFP_KERNEL);
 	if (!glue)
 		goto err0;
+
+	glue->phy = phy;
 
 	/* Device name is required */
 	musb_pdev = platform_device_alloc("musb-hdrc", PLATFORM_DEVID_NONE);
 	if (!musb_pdev) {
 		dev_notice(&pdev->dev, "failed to allocate musb pdev\n");
 		goto err1;
-	}
-
-	glue->phy = devm_of_phy_get_by_index(&pdev->dev, np, 0);
-	if (IS_ERR(glue->phy)) {
-		dev_err(&pdev->dev, "fail to getting phy %ld\n",
-			PTR_ERR(glue->phy));
-		return PTR_ERR(glue->phy);
 	}
 
 	glue->usb_phy = usb_phy_generic_register();
@@ -2210,6 +2223,13 @@ static int mt_usb_probe(struct platform_device *pdev)
 		goto err2;
 	}
 #endif /* FPGA_PLATFORM */
+	mutex_lock(&bc11_lock);
+	bc11_ready = true;
+	if (bc11_pending) {
+		mt_usb_bc11_apply(bc11_pending);
+		bc11_pending = 0;
+	}
+	mutex_unlock(&bc11_lock);
 	DBG(0, "USB probe done!\n");
 
 #if defined(FPGA_PLATFORM) || defined(FOR_BRING_UP)
@@ -2234,6 +2254,9 @@ static int mt_usb_remove(struct platform_device *pdev)
 	struct mt_usb_glue *glue = platform_get_drvdata(pdev);
 	struct platform_device *usb_phy = glue->usb_phy;
 
+	mutex_lock(&bc11_lock);
+	bc11_ready = false;
+	mutex_unlock(&bc11_lock);
 	platform_device_unregister(glue->musb_pdev);
 	usb_phy_generic_unregister(usb_phy);
 	kfree(glue);

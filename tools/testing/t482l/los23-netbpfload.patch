@@ -1,0 +1,17 @@
+--- a/bpf/loader/NetBpfLoad.cpp
++++ b/bpf/loader/NetBpfLoad.cpp
+@@ -1716,6 +1716,12 @@
+     // 25Q2 bumps the kernel requirement up to 5.4
+     // see also: //system/netd/tests/kernel_test.cpp TestKernel54
+     if (isAtLeast25Q2 && !isAtLeastKernelVersion(5, 4, 0)) {
+-        ALOGE("Android 25Q2 requires kernel 5.4.");
+-        return 1;
++        // T482L userdebug bring-up. Keep the real kernel version for feature selection.
++        if (api_level != 36 || !isUserdebug() || isKernel32Bit() ||
++            GetProperty("ro.product.device", "") != "t482l" ||
++            !isKernelVersion(4, 19) || !isAtLeastKernelVersion(4, 19, 325)) {
++            ALOGE("Android 25Q2 requires kernel 5.4.");
++            return 1;
++        }
++        ALOGW("T482L: testing Android 16 with 4.19 BPF support");
+     }

@@ -69,6 +69,7 @@ static int clk_mt6761_cam_probe(struct platform_device *pdev)
 
 static const struct of_device_id of_match_clk_mt6761_cam[] = {
 	{ .compatible = "mediatek,mt6761-camsys", },
+	{ .compatible = "mediatek,camsys", },
 	{}
 };
 

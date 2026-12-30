@@ -1021,6 +1021,7 @@ s32 cmdq_helper_mbox_register(struct device *dev);
 struct cmdq_client *cmdq_helper_mbox_client(u32 idx);
 struct cmdq_base *cmdq_helper_mbox_base(void);
 void cmdq_helper_mbox_clear_pools(void);
+bool cmdq_core_slots_ready(void);
 void cmdq_core_initialize(void);
 void cmdq_core_deinitialize(void);
 void cmdq_helper_ext_deinit(void);

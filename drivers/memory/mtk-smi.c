@@ -598,7 +598,7 @@ void mtk_smi_clk_disable(struct mtk_smi_dev *smi)
 EXPORT_SYMBOL_GPL(mtk_smi_clk_disable);
 struct mtk_smi_dev *mtk_smi_dev_get(const u32 id)
 {
-	if (id > nr_dev)
+	if (!smi_dev || id >= nr_dev)
 		pr_info("Invalid id: %u, nr_dev=%u\n", id, nr_dev);
 	else if (!smi_dev[id])
 		pr_info("SMI%u no such device or address\n", id);
@@ -668,6 +668,8 @@ static s32 mtk_smi_clks_get(struct mtk_smi_dev *smi)
 		return PTR_ERR(smi->clks[i]);
 	atomic_set(&(smi->clk_cnts), 0);
 
+	/* Count only devices with all clocks acquired. */
+	count_number++;
 	if (count_number == smi_dev_number+1) {
 		ret = smi_register();
 		if (ret)
@@ -689,7 +691,7 @@ static int mtk_smi_dev_probe(struct platform_device *pdev, const u32 id)
 	s32 i;
 
 
-	if (id > nr_dev) {
+	if (id >= nr_dev) {
 		dev_dbg(&pdev->dev,
 			"Invalid id:%u, nr_dev=%u\n", id, nr_dev);
 		return -EINVAL;
@@ -765,6 +767,23 @@ static int mtk_smi_dev_probe(struct platform_device *pdev, const u32 id)
 	return mtk_smi_clks_get(smi_dev[id]);
 }
 
+static int mtk_smi_read_id(struct device_node *np, bool common, u32 *id)
+{
+	/* The MT6761 BSP has three LARBs and one common block. */
+	if (!of_find_property(np, "mediatek,smi-id", NULL) &&
+	    of_machine_is_compatible("mediatek,MT6761")) {
+		const char *key = common ? "nr_larbs" : "cell-index";
+		int ret = of_property_read_u32(np, key, id);
+
+		if (ret)
+			return ret;
+		if (common ? *id != 3 : *id >= 3)
+			return -EINVAL;
+		return 0;
+	}
+	return of_property_read_u32(np, "mediatek,smi-id", id);
+}
+
 static int mtk_smi_larb_probe(struct platform_device *pdev)
 {
 	u32 id = 0;
@@ -774,20 +793,24 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 		pr_notice("platform_device missed\n");
 		return -ENODEV;
 	}
-	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,smi-id", &id);
+	ret = mtk_smi_read_id(pdev->dev.of_node, false, &id);
 	if (ret) {
 		dev_info(&pdev->dev, "LARB read failed:%d\n", ret);
 		return ret;
 	}
-	count_number = count_number + 1;
-
-	return mtk_smi_dev_probe(pdev, id);
+	if (!smi_dev)
+		return -EPROBE_DEFER;
+	ret = mtk_smi_dev_probe(pdev, id);
+	if (ret && id < nr_dev)
+		smi_dev[id] = NULL;
+	return ret;
 
 
 }
 static int mtk_smi_common_probe(struct platform_device *pdev)
 {
 	u32 id = 0, cnt = 0;
+	bool allocated = false;
 	s32 ret;
 
 	if (count_number == 1)
@@ -797,7 +820,7 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 		pr_notice("platform_device missed\n");
 		return -ENODEV;
 	}
-	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,smi-id", &id);
+	ret = mtk_smi_read_id(pdev->dev.of_node, true, &id);
 	if (ret) {
 		dev_info(&pdev->dev, "COMMON read failed:%d\n", ret);
 		return ret;
@@ -808,6 +831,7 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 		dev_dbg(&pdev->dev, "COMMON%u read all:%d failed:%d\n",
 			nr_larbs, cnt, ret);
 	if (!smi_dev) {
+		allocated = true;
 		nr_dev = cnt ? cnt : (id + 1);
 		smi_dev = devm_kcalloc(
 			&pdev->dev, nr_dev, sizeof(*smi_dev), GFP_KERNEL);
@@ -816,8 +840,15 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 	if (!smi_dev)
 		return -ENOMEM;
 
-	count_number = count_number + 1;
-	return mtk_smi_dev_probe(pdev, id);
+	ret = mtk_smi_dev_probe(pdev, id);
+	if (ret && allocated) {
+		/* The device-managed table is freed on probe failure. */
+		smi_dev = NULL;
+		nr_dev = 0;
+	} else if (ret && id < nr_dev) {
+		smi_dev[id] = NULL;
+	}
+	return ret;
 }
 
 

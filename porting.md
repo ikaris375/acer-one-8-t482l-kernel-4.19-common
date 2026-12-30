@@ -1,5 +1,341 @@
 # Acer One 8 T4-82L — Common 4.19 Kernel
 
+## Active checkpoint, 2026-12-30, LOS 23 candidate #57
+
+Latest completed boot test is #56 on the 2/32 tablet. Earlier plans and checkpoints below are
+historical. Common base `53221d5be`, donor `3238d420c`, 4.9 reference
+`ff358b0f0`. Both panels share one defconfig. Preserve each tablet's own
+ramdisk and DTB. RAM size is not a verified panel identifier.
+
+### Test #57 prepared for the current LOS 23 build, 2/32
+
+The target is now LineageOS 23 (Android 16, SDK 36). The tester manages
+the parallel 6.5 ROM build. Leave that checkout untouched. Only the 2/32
+image is prepared. Neither variant has a confirmed full boot on 4.19.
+
+- Target server build BP2A.250805.005/eng.u50074 (device 3e5a12e) differs
+  from installed eng.chosu. The observed run stopped before packaging on a
+  ccache path error. Packed a private copy of its staged first-stage init
+  and both fstabs with that run's mkbootfs, node list, gzip and boot v2
+  recipe. Preserved Android 16, patch level 2026-02, firmware path, ramoops
+  and development-only permissive SELinux. Paired this with the reviewed
+  2/32 stock DTB for 4.19. Both LOS fstabs retain ext4 fileencryption=aes-256-xts.
+  No userdata or metadata changes. Compare the final ramdisk and establish
+  a matching LOS 6.5 baseline first.
+- MT6761 legacy mediatek,trng uses the GET_RND function and magic from
+  4.9. Reject zero/error and repeated startup samples. Automatic entropy
+  credit defaults to off for that binding. Verify registered GET_RND
+  (legacy=1) and prng_seeder on hardware. This is separate from Keymaster.
+- Connectivity b73770f rejects kernels below 5.4 at SDK 36. The separate
+  tools/testing/t482l/los23-netbpfload.patch applies at the root of
+  packages/modules/Connectivity. It allows T482L userdebug on SDK 36 with
+  64-bit 4.19.325+ in the 4.19 series. Retains real version checks for BPF
+  features and program load failures. Verified git apply --check and an
+  isolated ARM64 compile with the build's Soong flags. Not applied to LOS.
+  The ROM needs a rebuilt tethering APEX for this change to take effect.
+  Check bpf.progs_loaded, netd and bpfloader. Verify SurfaceFlinger and
+  display nodes since LOS expects DRM card1 and 4.19 uses MTK framebuffer.
+- Ten-job build passed. Checked #57 banner, gzip, both panel symbols, eight
+  EINT cases, kernel, DTB and ramdisk byte comparisons and exact reproduction
+  of #56. Existing dependency, section mismatch and duplicate export warnings
+  remain. Boot image is 14,366,720 bytes with SHA256
+  a4df61b20f6cd4e8c38dfe438e095b667a5d4bf1f29dca169d5d9734cb723a77.
+  Staged ramdisk SHA256 is
+  06178c015c4d7b1e5f09c422c9e39810630a1d87bddd734e4a5216d15a7405cd.
+  Repack from the completed unsigned LOS boot image with
+
+      tools/testing/t482l/repack.py --los23-2gb stock-boot.img boot.img Image.gz t482l-2gb-test57-boot.img
+
+Use TWRP as described below with 57. The repository copy of twrp-test.sh
+saves logs locally unless T482L_LOG_DEST is set to an scp destination. The
+existing PC copy still uploads automatically. Flash mode backs up boot and
+logs, then clears expdb and pstore before every test.
+
+### Test #56 result and corrected ROM history, 2/32
+
+TWRP saved flash-test56-wV72LlYj, cleared pstore and expdb and verified
+#56. In logs-test56-6Glqr7jB, console-ramoops-2 shows framebuffer probe
+completed at 0.456 s, second-stage init at 4.527 s, prng_seeder failing
+hwrng.read_exact at 5.852 s and ext4 mmcblk0p38 mounted at 7.461 s.
+At 7.581 s vold failed createOperation (-33), decryptWithKeystoreKey and
+enablefilecrypto. Pmsg reports software Keymaster and INVALID_KEY_BLOB.
+Shutdown followed, ending in SYS_DIS MTCMOS BUS hang at 8.857 s. No final
+reboot target captured here. #53 did request recovery. Probe completion
+alone does not confirm a working screen.
+
+The tester reports stock Android 10 booted with 4.9 and userdata survived
+a later LineageOS 23 development flash built for Linux 6.5. TWRP confirms
+both mounted system and vendor are Android 16 SDK 36, BP2A.250805.005,
+eng.chosu. Both vendor fstabs specify ext4 latemount and fileencryption=aes-256-xts.
+The Android 10 boot ramdisk used for #51–56 instead contains encryptable=
+pointing to metadata. The active fstab source is unconfirmed. The local
+Lineage device tree (3e5a12e) packages Keymaster 4.0. Old key incompatibility
+is plausible. There is no successful 4.9 baseline for this mixed installation.
+
+Preserve data and metadata. Verify matching LOS 23 with its own 6.5 boot first. Track RNG and shutdown
+separately. Neither variant has a confirmed full common-kernel boot yet.
+
+Both hardware RNG drivers are built in. The stock 2/32 DTB advertises
+mediatek,trng at 0x1020f000, while the drivers match mediatek,mt67xx-rng
+and mediatek,mt7623-rng. Verify firmware support before changing bindings.
+
+### Encryption follow-up from #53, 2/32
+
+Pmsg reports Keymaster 4.0 at SOFTWARE security level. Keystore2 found no
+secure provider and used software with an emulation wrapper. Beginning a
+key operation returned INVALID_KEY_BLOB (-33). The console confirms vold
+failed enablefilecrypto before recovery. Both #53 and #56 have EXT4 and FS
+encryption enabled. This does not establish which provider created the
+existing key or prove a TEE fault, damaged data or a wrong PIN. Compare
+installed system/vendor build properties and Keymaster startup on the same
+installation with a known-working boot. Preserve userdata and metadata.
+
+### Test #55 flash, 2/32
+
+TWRP saved the previous boot image and logs on the PC in
+`flash-test55-hiV3hODV`. The image checksum, expdb reset, pstore clear
+and boot readback passed.
+
+### Test #55 result and #56 PWM clock fix, 2/32
+
+~/logs-test55-EsCIQxb6/pstore/console-ramoops-2 identifies #55. Mailbox
+registration succeeded and channels 0 through 15 registered. The request
+for index 16 returned -19, then CMDQ reported a 16-thread pool and completed
+probe. disp_probe_1 ended at 0.440421 s. After framebuffer allocation,
+APMIXED and TOPCKGEN lookup failed. At 0.443948 s disp_pwm_set_pwmmux
+read 0x80 via a null base during mtkfb_probe. Kernel panic before userspace.
+The other console records the prior shell reboot. Expdb matches the empty
+signature image. Panel output and #53 encryption failure remain untested.
+
+#56 keeps modern lookups first, then tries mediatek,topckgen and
+mediatek,apmixed for MT6761, matching stock DT and 4.9. Release node
+references and propagate mux mapping errors before register access.
+Built with KBUILD_BUILD_VERSION=56 and the same 2/32 repack. Verified
+both changed objects, #56 banner, gzip, panel symbols, stock ramdisk and
+DTB. Eight EINT checks and 16 mocked mux cases passed. The temporary
+mock emitted a pointer-type warning in its fake node lookup. Modpost
+still reports one section mismatch. Awaiting hardware test of mtkfb.
+
+- ~/t482l-build/t482l-2gb-test56-boot.img (13,340,672 bytes)
+- SHA-256 343527affcd4c87bbcfec8257a0b2b2f3f3d3a648c7cbf0c4d67daf347609d9b
+
+### Test #54 hardware result and #55 CMDQ test, 2/32
+
+The #54 console-ramoops-2 in ~/logs-test54-7kCv5UGA confirms SMI3 and
+LARB0/2/1 mapped and acquired all clocks. disp_probe_1 began at 0.4265 s.
+At 0.4296 s a read at 0x10 faulted in dma_pool_alloc through
+cmdq_core_alloc_hw_buffer_clt, cmdqCoreAllocWriteAddress and
+cmdqBackupAllocateSlot. PID 1 panicked before Android init. The other
+console ends in a shell reboot. Expdb matches the clean signature image.
+The earlier vold failure could not be retested.
+
+The GCE device links to an unrecognized mediatek,mailbox-gce supplier.
+Driver registration was logged without CMDQ probe or mailbox registration.
+The missing probe explains the uninitialized readback pool. Test #55 adds
+legacy MT6761 mailbox matching, the GCE_TIMER clock name and seven MT6761
+DTS defaults for missing default_tokens. Display waits for the pool before
+mapping registers. CMDQ rejects absent devices and avoids null pool calls.
+No userdata, encryption or stock DT changes.
+
+Built with KBUILD_BUILD_VERSION=55 and the same 2/32 repack. Confirmed
+stock mailbox address, IRQ, clocks, all seven token values, eight EINT
+host cases, #55 banner, gzip, both panels, stock ramdisk and DTB. Existing
+modpost section mismatch remains. Check for mailbox registration, CMDQ
+probe, disp_probe_1 completion, selected panel and Android init on hardware.
+
+- ~/t482l-build/t482l-2gb-test55-boot.img (13,342,720 bytes)
+- SHA-256 09410753d9a324c464d66e5dbe28c2e48e76dcbea612f726944099c67408c022
+
+### Test #53 hardware result and #54 display test, 2/32
+
+White screen followed by apparent power-off. console-ramoops-2 confirms #53
+and a recovery restart at 8.708 s without panic. The other console ends with
+the previous shell reboot. EINT initialized irq=15 at 0.157 s. Android init
+reached second stage at 4.582 s. At 7.663 s vold reported -33 and failed
+cryptfs enablefilecrypto. Pmsg identifies INVALID_KEY_BLOB. APEX unmount
+began at 8.086 s. The encryption error is the leading restart clue. Its
+cause is unknown. Preserve userdata and metadata. Compare with a known
+working boot on the same ROM. PWM guard fired at 8.691 s without a fault.
+
+Expdb contains LK identifying ili9881_bns080h030hd981d31d_wxga_hsd8.
+SMI common and LARB0 failed with -22. M4U and display deferred for SMI,
+LCM handle was null and PWM remained unmapped. Check #54 for four SMI
+probes, disp_probe_1, panel selection, PWM mapping and the vold result.
+
+#54 adds MT6761 fallback IDs from nr_larbs and cell-index only when
+mediatek,smi-id is absent. Count completed clock acquisitions, handle
+missing or failed common tables and bound indices. Add legacy camsys and
+venc_gcon matches for the LARB2 and LARB1 clock suppliers. No encryption
+changes. An initial pre-edit build was set aside after a patch script
+error. Rebuilt with KBUILD_BUILD_VERSION=54 and the same 2/32 repack.
+Verified changed objects, embedded #54, both panel symbols, gzip, stock
+ramdisk and DTB. 20 mocked SMI checks and eight EINT cases passed. One
+pre-existing modpost section mismatch remains. See #54 result above.
+
+The initial Android 10 ROM identification was corrected after #56. TWRP backed up
+boot and logs to flash-test54-8ntn5ozP, cleared pstore and expdb and
+verified the #54 boot write by readback. The #53 kernel console logged
+keystore2 and /system/apex/com.android.virt.apex. Verify installed system
+and vendor build properties before drawing conclusions about userspace.
+The tester later confirmed the earlier 4.9 boot. See #56 for ROM context.
+
+- ~/t482l-build/t482l-2gb-test54-boot.img (13,340,672 bytes)
+- SHA-256 c0ac077c66b0b202161f73d794cb34303c03e1ef9faedd785ca0923d2e247615
+
+### TWRP procedure from #53 onward
+
+Before each test, archive pstore, expdb and boot on the PC. Clear pstore
+and reset expdb to the empty #51/#52 layout (20 MiB zeroed except for
+LOG_EMMC_SIG at the start of the last sector). Flash boot from TWRP and
+verify readback before rebooting. Capture both logs on the first return to
+recovery. TWRP can generate fresh entries, so check build numbers.
+
+Run tools/testing/t482l/twrp-test.sh on Linux with only the 2/32 device
+connected and the image and .sha256 in the current directory. Use bash
+twrp-test.sh flash 53 then adb reboot on success. Use bash twrp-test.sh
+logs 53 to collect and upload. Replace 53 for later tests. Mock flash and
+empty expdb comparison passed. The first hardware flash passed on the 2/32 tablet. TWRP saved the
+pre-test backups in flash-test53-7UDKjSaF, cleared both log stores and
+verified the #53 boot image by readback. Logs received in ~/logs-test53-E7DGKEqL.
+
+### EINT experiment
+
+- Compared 4.9 `drivers/pinctrl/mediatek/pinctrl-mt6761.c` and
+  `pinctrl-mtk-common.c` against 4.19 `mtk-eint.c`. Both describe 160 lines,
+  the same interrupt base (0x1000b000), parent SPI 115 and register offsets.
+  The 4.9 init loop only writes DOM_EN. The 4.19 loop also masks all 160
+  lines with MASK_SET. Tests #48–#50 did not isolate those writes.
+- In `drivers/pinctrl/mediatek/mtk-eint.c`, preserve bootloader masks only
+  for MT6761 with `mediatek,pctl-regmap` and no `reg_bases`. Keep domain
+  creation, IRQ mapping, chained handler and MT6370 probe enabled. The new
+  log after hardware init precedes IRQ mapping. Look for the existing
+  `eint initialized irq=` after mapping and chained handler registration.
+- `irq_create_mapping` takes numeric hwirqs here. It does not translate
+  four-cell DT specifiers during that loop. Check consumers separately if
+  probes fail. The 4.9 translator also consumed GPIO and mux cells.
+- Retain `clk_ignore_unused` from #46 and known-good ramoops parameters
+  for the test device. A kernel swap alone will not add those arguments.
+  The clock dependency is still unknown.
+
+### Build and testing
+
+- A preliminary build of `9ff289891` with host Clang 14 failed on pointer
+  cast warnings in `ccci_hif_dpmaif.c`. Switched to the project's AOSP
+  Clang r383902 (11.0.1) without relaxing warnings.
+- Reproduce with `KBUILD_BUILD_VERSION=51 tools/testing/t482l/build.sh`
+  from the common tree. Defaults use `~/clang-r383902` and an out-of-tree
+  `~/t482l-build/common` with ten jobs. Override CLANG_DIR, OUT_DIR or JOBS
+  as needed. MACH_MT6761 still selects MTK_DVFSRC in the generated config.
+- No local stock boot backups or ADB target at start. No device flashed.
+
+### Results and next boot
+
+- Clean build and script verification passed. Release `4.19.325-astryx-beta+`,
+  build #51, Image.gz 12,440,786 bytes, 11 modules. SHA-256
+  `9a6f7f7c042732741a79607a8d2f1bdafad61ed8667412c325b4123fe24597a7`.
+  Gzip integrity, both LCM symbols and mtk_eint_do_init verified. TEEI v300,
+  GSLX68X and AW87519 enabled, binderfs disabled. Existing secure memory
+  Kconfig warning, one section mismatch and duplicate MT6359 exports remain.
+  `scripts/acer_t482l_vendor_ko_syms.txt` vs Module.symvers still shows CRC
+  differences for all nine modules (92 for wmt_drv, 122 for wlan_drv_gen4m).
+- `tools/testing/t482l/check-eint.py` passed all eight mock DT combinations
+  with the init loop compiled on the host. Driver checkpatch passed.
+- `tools/testing/t482l/repack.py BACKUP.img Image.gz NEW.img` uses AOSP
+  tools from `~/rom/system/tools/mkbootimg` (override with `--tools DIR`).
+  Use an unsigned full v2 backup from the intended tablet. This adds
+  clk_ignore_unused if missing, preserves existing ramoops parameters and
+  verifies components. Two synthetic 32 MiB backups with different DTBs
+  passed with the real kernel, with and without the flag initially present.
+  Re-extraction and cmp verified kernel, DTB and ramdisk. Oversize output,
+  AVB footer and unknown trailer fixtures were rejected.
+- Pending on the #50 tablet first. Preserve a restorable backup and prior
+  logs. Check fresh pstore for both EINT messages, MT6370, TEEI_BOOT_OK,
+  keymaster, vold and boot completion. Stale pstore is inconclusive. If the
+  shutdown persists, isolate domain writes from mapping in a separate build.
+- Repeat with the same Image.gz and the other tablet's own boot components.
+  Record RAM, LK videolfb panel name, interrupt counts, backlight, touch,
+  charging, storage, audio and sleep/wake on each. Neither variant has a
+  confirmed #51 boot. The 2/32 repack is covered below.
+
+### 2026-12-30, 2/32 boot image prepared for #51
+
+- Received a 32 MiB backup with kernel 4.9.190+, Android 10 header v2,
+  2048-byte pages and the logged ramdisk and DTB hashes. Its MT6761 pinctrl
+  node uses mediatek,pctl-regmap without reg_bases, selecting the legacy path.
+- The first exact round-trip failed. At offset 12,873,728 the active image
+  ends. The partition contains additional data including another DT table at
+  26,533,888. AOSP also regenerated the image ID and zeroed the address for
+  the unused second stage. Preserve the original address. Only for this
+  exact SHA-256 allow a regenerated ID and exclude the unused partition tail.
+  Verified the rest of the active stock image byte for byte.
+- From the source root run the following with a fresh output filename.
+
+      tools/testing/t482l/repack.py --test51-2gb ~/stock-boot.img ~/t482l-build/test51/Image.gz ~/t482l-build/t482l-2gb-test51-boot.img
+
+- Added clk_ignore_unused and the T482L ramoops arguments recorded in the
+  6.5 device BoardConfig and LK reservation notes. The backup itself lacks
+  those arguments. Runtime pstore still needs confirmation. Preserved the
+  existing permissive SELinux argument and both original buildvariant values.
+- Re-extracted and compared kernel, DTB and ramdisk with cmp. Gzip passed.
+  Output 13,342,720 bytes, SHA-256
+  9c7c1f8084be6645af167a1b6cff2b23dd12b1d7a19794742c81b492633bf38e.
+  Original backup unchanged. Generic synthetic repack passed and the 2/32
+  mode rejected a different input. No flash or live boot performed. Only use
+  this image on the 2/32 test tablet. The 3/32 backup is still needed.
+
+### Test #51 hardware result, 2/32
+
+The tablet powered off again. The tester forced a reboot to TWRP and
+pulled console-ramoops and console-ramoops-2 (262132 bytes each) plus a
+20971520-byte expdb dump. Both records and the dump arrived. Only
+`console-ramoops-2` identified the #51 panic. At 1.046 s MT6370 probe
+called Charger_Detect_Release, which passed ERR_PTR(-ENODEV) to
+phy_set_mode_ext. Init died and the kernel panicked. The 2/32 stock USB
+node has mediatek,usb_sif and lacks phys and dr_mode. Earlier EINT logs
+were overwritten. Full EINT operation remains unverified.
+
+### Test #52, 2/32, hardware result received
+
+In drivers/misc/mediatek/usb20/mt6765/usb20.c, check PHY lookup before
+publishing glue or allocating MUSB resources. Serialize BC1.2 requests,
+keep the latest mode until probe succeeds and clear readiness on removal.
+This guards the #51 crash path. USB data and charger detection may still
+be unavailable with the legacy DT. Neither variant has a confirmed boot.
+
+    KBUILD_BUILD_VERSION=52 tools/testing/t482l/build.sh
+    tools/testing/t482l/repack.py --test51-2gb ~/stock-boot.img ~/t482l-build/common/arch/arm64/boot/Image.gz ~/t482l-build/t482l-2gb-test52-boot.img
+
+Build, gzip, panel symbols, EINT host tests and stock ramdisk and DTB
+comparisons passed. The 2/32 image is 13,342,720 bytes with SHA-256
+`9d5ffa096e0dbe1f9cb99188b46cf439489c55eea99a22846c5e76deb9b10442`.
+
+### Test #52 hardware result and #53 diagnostic build
+
+The 2/32 console-ramoops-2 identifies #52. At 8.656 s PID 1 init called
+reboot. During kernel_restart, device_shutdown called mt65xx_leds_shutdown
+and disp_bls_set_backlight(0). disp_pwm_set_backlight_cmdq+0x970 read
+0x1c from a zero register base (x21 = 0), causing a panic at 8.692 s.
+This is a secondary crash. The initial restart reason is unknown.
+The record begins at 8.590 s with 1749 chrdet and 1306 Perf order lines.
+The expdb hash matches #51. The pmsg record alone cannot establish which
+boot produced the userspace errors. No full boot confirmed on either tablet.
+
+For #53, reject an unmapped PWM base before updating cached brightness or
+accessing registers. Rate limit the MT6358 debug print and emit each EAS
+readiness warning once. IRQ handling and scheduler decisions are unchanged.
+The repeated interrupts and missing display mapping still need diagnosis.
+
+An initial build ran before edits landed. The first patched build failed
+on a split warning string. Corrected it and repeated the #52 commands with
+build number and output filename changed to 53. Verified embedded #53,
+gzip, both panels, eight EINT host cases, stock ramdisk, DTB and repack.
+Modpost still reports one section mismatch. See #53 result above.
+
+- ~/t482l-build/t482l-2gb-test53-boot.img (13,342,720 bytes)
+- SHA-256 bbc61c34e69358cdb232af4c0b71ed33d82c4104c65ae141bf24e770848b396b
+- Capture pstore immediately after one attempt. Look for init errors before
+  shutdown, display probe failures and the reboot command.
+
 ## Goal
 
 Develop one common Linux 4.19.325 kernel source tree (and ideally a single

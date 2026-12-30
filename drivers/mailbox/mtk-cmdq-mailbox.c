@@ -1845,10 +1845,26 @@ static void cmdq_config_dma_mask(struct device *dev)
 		dma_mask_bit, ret);
 }
 
+static bool cmdq_legacy_mt6761(struct device_node *np)
+{
+	return of_machine_is_compatible("mediatek,MT6761") &&
+		of_device_is_compatible(np, "mediatek,mailbox-gce") &&
+		!of_device_is_compatible(np, "mediatek,mt6761-gce");
+}
+
 static void cmdq_config_default_token(struct device *dev, struct cmdq *cmdq)
 {
 	int count, ret;
 
+	/* MT6761 DTS defaults from mt6765-gce.h: GPR sets 0-4 and WROT0/1. */
+	static u16 mt6761_tokens[] = { 700, 701, 702, 703, 704, 710, 711 };
+
+	if (cmdq_legacy_mt6761(dev->of_node) &&
+	    !of_find_property(dev->of_node, "default_tokens", NULL)) {
+		cmdq->tokens = mt6761_tokens;
+		cmdq->token_cnt = ARRAY_SIZE(mt6761_tokens);
+		return;
+	}
 	count = of_property_count_u16_elems(dev->of_node, "default_tokens");
 	if (count <= 0) {
 		cmdq_err("no default tokens:%d", count);
@@ -1900,6 +1916,10 @@ static int cmdq_probe(struct platform_device *pdev)
 	int err, i;
 	struct gce_plat *plat_data;
 
+
+	if (of_device_is_compatible(dev->of_node, "mediatek,mailbox-gce") &&
+	    !of_machine_is_compatible("mediatek,MT6761"))
+		return -ENODEV;
 
 	cmdq = devm_kzalloc(dev, sizeof(*cmdq), GFP_KERNEL);
 	if (!cmdq)
@@ -1959,7 +1979,8 @@ static int cmdq_probe(struct platform_device *pdev)
 		cmdq->clock = NULL;
 	}
 
-	cmdq->clock_timer = devm_clk_get(dev, "gce-timer");
+	cmdq->clock_timer = devm_clk_get(dev, cmdq_legacy_mt6761(dev->of_node) ?
+		"GCE_TIMER" : "gce-timer");
 	if (IS_ERR(cmdq->clock_timer)) {
 		cmdq_err("failed to get gce timer clk");
 		cmdq->clock_timer = NULL;
@@ -2045,6 +2066,7 @@ static const struct of_device_id cmdq_of_ids[] = {
 	{.compatible = "mediatek,mt8168-gce", .data = (void *)&gce_plat_v2},
 	{.compatible = "mediatek,mt6739-gce", .data = (void *)&gce_plat_v2},
 	{.compatible = "mediatek,mt6761-gce", .data = (void *)&gce_plat_v2},
+	{.compatible = "mediatek,mailbox-gce", .data = (void *)&gce_plat_v2},
 	{.compatible = "mediatek,mt6765-gce", .data = (void *)&gce_plat_v2},
 	{.compatible = "mediatek,mt6768-gce", .data = (void *)&gce_plat_v2},
 	{.compatible = "mediatek,mt6771-gce", .data = (void *)&gce_plat_v2},
