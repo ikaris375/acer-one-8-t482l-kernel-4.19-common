@@ -208,7 +208,8 @@ static void mt_usb_bc11_apply(int mode)
 	usb_prepare_enable_clock(true);
 	if (mode == PHY_MODE_BC11_SW_SET)
 		udelay(50);
-	phy_set_mode_ext(glue->phy, PHY_MODE_USB_DEVICE, mode);
+	if (glue->phy)
+		phy_set_mode_ext(glue->phy, PHY_MODE_USB_DEVICE, mode);
 	if (mode == PHY_MODE_BC11_SW_CLR)
 		udelay(1);
 	usb_prepare_enable_clock(false);
@@ -248,7 +249,7 @@ bool usb_phy_check_in_uart_mode(void)
 	udelay(50);
 
 	/* get phy mode */
-	mode = phy_get_mode_ext(glue->phy);
+	mode = glue->phy ? phy_get_mode_ext(glue->phy) : 0;
 
 	/* usb_port_mode = USBPHY_READ32(0x68); */
 	usb_enable_clock(false);
@@ -278,7 +279,8 @@ void usb_phy_switch_to_uart(void)
 	udelay(50);
 
 	/* set PHY UART mode */
-	phy_set_mode(glue->phy, PHY_MODE_UART);
+	if (glue->phy)
+		phy_set_mode(glue->phy, PHY_MODE_UART);
 
 	/* GPIO Selection */
 	val = readl(ap_gpio_base);
@@ -299,11 +301,13 @@ void usb_phy_switch_to_usb(void)
 	writel(val & (~(GPIO_SEL_MASK)), ap_gpio_base);
 
 	/* set UART mode to USB */
-	phy_set_mode(glue->phy, PHY_MODE_USB_OTG);
+	if (glue->phy)
+		phy_set_mode(glue->phy, PHY_MODE_USB_OTG);
 
 	in_uart_mode = false;
 
-	phy_power_on(glue->phy);
+	if (glue->phy)
+		phy_power_on(glue->phy);
 }
 
 void usb_phy_context_save(void)
@@ -1832,9 +1836,11 @@ static int __init mt_usb_init(struct musb *musb)
 	musb->fifo_size = 8 * 1024;
 	musb->usb_lock = wakeup_source_register(NULL, "USB suspend lock");
 
-	ret = phy_init(glue->phy);
-	if (ret)
-		goto err_phy_init;
+	if (glue->phy) {
+		ret = phy_init(glue->phy);
+		if (ret)
+			goto err_phy_init;
+	}
 
 #ifdef CONFIG_MTK_UART_USB_SWITCH
 	in_uart_mode = usb_phy_check_in_uart_mode();
@@ -1843,13 +1849,15 @@ static int __init mt_usb_init(struct musb *musb)
 		DBG(0, "At UART mode. Switch to USB is not support\n");
 	}
 #endif
-	phy_set_mode(glue->phy, glue->phy_mode);
+	if (glue->phy) {
+		phy_set_mode(glue->phy, glue->phy_mode);
 
-	if (glue->phy_mode != PHY_MODE_UART)
-		ret = phy_power_on(glue->phy);
+		if (glue->phy_mode != PHY_MODE_UART)
+			ret = phy_power_on(glue->phy);
 
-	if (ret)
-		goto err_phy_power_on;
+		if (ret)
+			goto err_phy_power_on;
+	}
 
 #ifndef FPGA_PLATFORM
 	reg_vusb = regulator_get(musb->controller, "vusb");
@@ -1931,7 +1939,8 @@ static int __init mt_usb_init(struct musb *musb)
 	return 0;
 
 err_phy_power_on:
-	phy_exit(glue->phy);
+	if (glue->phy)
+		phy_exit(glue->phy);
 err_phy_init:
 
 	return ret;
@@ -1955,8 +1964,10 @@ static int mt_usb_exit(struct musb *musb)
 #ifdef CONFIG_USB_MTK_OTG
 	mt_usb_otg_exit(musb);
 #endif
-	phy_power_off(glue->phy);
-	phy_exit(glue->phy);
+	if (glue->phy) {
+		phy_power_off(glue->phy);
+		phy_exit(glue->phy);
+	}
 
 	return 0;
 }
@@ -2027,8 +2038,15 @@ static int mt_usb_probe(struct platform_device *pdev)
 
 	phy = devm_of_phy_get_by_index(&pdev->dev, np, 0);
 	if (IS_ERR(phy)) {
-		dev_err(&pdev->dev, "USB PHY lookup failed: %ld\n", PTR_ERR(phy));
-		return PTR_ERR(phy);
+		if (PTR_ERR(phy) == -ENODEV || PTR_ERR(phy) == -ENOENT) {
+			dev_warn(&pdev->dev,
+				 "USB PHY absent in DT, continuing without TPHY\n");
+			phy = NULL;
+		} else {
+			dev_err(&pdev->dev, "USB PHY lookup failed: %ld\n",
+				PTR_ERR(phy));
+			return PTR_ERR(phy);
+		}
 	}
 
 	glue = kzalloc(sizeof(*glue), GFP_KERNEL);
@@ -2175,6 +2193,18 @@ static int mt_usb_probe(struct platform_device *pdev)
 #else
 	of_property_read_u32(np, "dr_mode", (u32 *) &pdata->dr_mode);
 #endif
+	if (pdata->dr_mode == USB_DR_MODE_UNKNOWN) {
+		u32 legacy_mode = 0;
+
+		if (!of_property_read_u32(np, "mode", &legacy_mode)) {
+			if (legacy_mode == 1)
+				pdata->dr_mode = USB_DR_MODE_HOST;
+			else if (legacy_mode == 2)
+				pdata->dr_mode = USB_DR_MODE_OTG;
+			else if (legacy_mode == 3)
+				pdata->dr_mode = USB_DR_MODE_PERIPHERAL;
+		}
+	}
 
 	switch (pdata->dr_mode) {
 	case USB_DR_MODE_HOST:

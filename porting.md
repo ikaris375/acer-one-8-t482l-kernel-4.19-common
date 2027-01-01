@@ -1,6 +1,24 @@
 # Acer One 8 T4-82L — Common 4.19 Kernel
 
-## Active checkpoint, 2026-12-30, LOS 23 candidate #57
+## Active checkpoint, 2027-01-01, Stock Android 10 target (candidate #58)
+
+Plan updated: focus on getting the common 4.19.325 kernel (`e92e0d1ef`, which includes all #51–#57 EINT, USB, SMI, CMDQ, display PWM/clock, and legacy MT6761 TRNG fixes) booting on **Stock Android 10** (`Acer_20211209`, SDK 29) first on the 2/32 GB tablet before returning to LOS 23.
+
+### TWRP inspection & Test #58 result (2027-01-01, 2/32)
+
+- Connected in TWRP (`0123456789ABCDEF`, `twrp_T482L`, `Linux 4.9.190+ #2`), `MemTotal: 1973736 kB` (2/32 GB).
+- Verified `/system_root/system/build.prop`: `ro.build.display.id=Acer_20211209`, `ro.build.version.release=10`, `ro.build.version.sdk=29`, `ro.product.model=Acer One 8 T4-82L`.
+- Verified `/vendor/etc/fstab.mt6761` & `fstab.mt8766`: `/metadata` (`md_udc`, `ext4`) and `/data` (`ext4`, `fileencryption=aes-256-xts`).
+- Verified `/vendor/lib/modules/`: 8 stock 4.9 `.ko` modules (`bt_drv.ko`, `fmradio_drv.ko`, `fpsgo.ko`, `gps_drv.ko`, `met.ko`, `wlan_drv_gen4m.ko`, `wmt_chrdev_wifi.ko`, `wmt_drv.ko`).
+- Pulled `/dev/block/by-name/boot` (`/dev/block/mmcblk0p30`) to `stock/stock-a10-boot.img` (`22e4e742...`); `unpack_bootimg` showed it still held the LOS 23 (`os_version: 16.0.0`, `2026-02`) boot image. Repacked #58 from `stock/stock-boot.img` (`fa2aa2d0...`) into `t482l-2gb-test58-boot.img` (`13,342,720` B, SHA-256 `f8217dfdde39c0ec2fa08507d2c94c96bccfcd64ca790ff6f983690ab2cee8ff`) and flashed via `twrp-test.sh flash 58`.
+- **Test #58 hardware result (`logs-test58-bZDPicA8`):** Tablet turned off at `~9.78 s` without a kernel panic or `kernel_restart`. `console-ramoops-2` confirmed `mt67xx_rng` (`registered GET_RND (legacy=1)`), `eint initialized irq=15`, `disp_probe_1`/`mtkfb_probe`, `mmcblk0` + `userdata` mount, and `TEEI BOOT Stage1 Completed` -> `TEEI BOOT CMD Buffer Created` (`7.578 s`), where `teei_daemon` stopped in `switch_to_t_os_stages2()` while `vendor.keymaster-3-0` / `vold` waited. `mt_usb 11200000.usb0` failed probe (`USB PHY lookup failed: -19`) because the stock 4.9 DTB lacks `phys` and uses `mode = <2>` instead of `dr_mode`, leaving `is_usb_rdy()` false and causing `mt6370_pmu_charger` to loop on `CDP block`.
+- **Test #59 USB legacy DT fix & result (`logs-test59-F0IbzPc1`):** Updated `drivers/misc/mediatek/usb20/mt6765/usb20.c` and `usb20_host.c` to treat missing `phys` (`-ENODEV`/`-ENOENT`) as `NULL` (guarding `phy_*` calls) and fall back to the legacy `mode` DT property when `dr_mode` is absent. `mt_usb_probe` succeeded (`get dr_mode: 3`, `musb_probe mac=..., irq=89`). `teei_daemon` progressed through `TEEI BOOT Stage2 Completed` (`9.772 s`), `TEEI BOOT Service1 Inited`, `TEEI NEW CAPI Inited`, `TEEI BOOT Keymaster Unlocked`, `TEEI BOOT Decrypt Unlocked`, and `TEEI BOOT Service2 Inited` (`9.790 s`), then the tablet reset to recovery at `~9.8 s` without a kernel panic.
+- **Test #60 watchdog DT fix & result (`logs-test60-rcvRnpDZ`):** Added `"mediatek,toprgu"` to `mtk_wdt_dt_ids[]` in `drivers/watchdog/mtk_wdt.c`, repacked `t482l-2gb-test60-boot.img` (`13,340,672` B, SHA-256 `4723bb622dd3f0658c1d876fdb7afc1670370fd471850066abfaba8cdf4afb81`), and flashed via `twrp-test.sh flash 60`.
+  - **Result:** The `~9.8 s` hardware watchdog reset is fixed (boot ran past `15.2 s`), and `teei_daemon` completed `TEEI BOOT Load TEES Completed`, `TEEI_BOOT_OK` (`8.261 s`), and `[vendor.soter.teei.init]=[INIT_OK]` (`8.462 s`).
+  - **Test #61 diagnostic result (`logs-test61-vb3ca43u`):** Temporary `pr_info` in `ut_keymaster.c` (subsequently reverted) showed `vendor.keymaster-3-0` opened `/dev/ut_keymaster` (`uid=9999`), entered `keymaster_ioctl(0x5402)` at `7.430 s`, woke up at `9.920 s` when `TEEI BOOT Keymaster Unlocked` ran, and `send_keymaster_command()` returned `-65528` (`0xffff0008` / `TEEC_ERROR_ITEM_NOT_FOUND`) because `t_os_load_image()` (loading the Keymaster TA) did not finish until `10.222 s` (`TEEI_BOOT_OK`).
+  - **Test #62 TEEI keymaster lock fix:** Moved `up(&keymaster_api_lock)` in `drivers/tee/teei/300/tz_driver/teei_client_main.c` to run after `t_os_load_image()` succeeds so `vendor.keymaster-3-0` waits until TAs are loaded. Building `#62`.
+
+## Historical checkpoint, 2026-12-30, LOS 23 candidate #57
 
 Latest completed boot test is #56 on the 2/32 tablet. Earlier plans and checkpoints below are
 historical. Common base `53221d5be`, donor `3238d420c`, 4.9 reference

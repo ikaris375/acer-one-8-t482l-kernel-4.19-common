@@ -1029,9 +1029,7 @@ static int init_teei_framework(void)
 	TEEI_BOOT_FOOTPRINT("TEEI NEW CAPI Inited");
 
 	/* waiting for keymaster shm ready and anable the keymaster IOCTL */
-	up(&keymaster_api_lock);
 	up(&capi_mutex);
-	TEEI_BOOT_FOOTPRINT("TEEI BOOT Keymaster Unlocked");
 
 	/* android notify the uTdriver that the TAs is ready !*/
 	//wait_for_completion(&boot_decryto_lock);
@@ -1046,6 +1044,9 @@ static int init_teei_framework(void)
 	TEEI_BOOT_FOOTPRINT("TEEI BOOT Load TEES Completed");
 	if (soter_error_flag == 1)
 		return TEEI_BOOT_ERROR_LOAD_TA_FAILED;
+
+	up(&keymaster_api_lock);
+	TEEI_BOOT_FOOTPRINT("TEEI BOOT Keymaster Unlocked");
 
 	teei_config_flag = 1;
 	complete(&global_down_lock);

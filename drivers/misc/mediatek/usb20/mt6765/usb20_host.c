@@ -482,7 +482,8 @@ static void do_host_work(struct work_struct *data)
 		musb_writeb(mtk_musb->mregs,
 				MUSB_DEVCTL, (devctl&(~MUSB_DEVCTL_SESSION)));
 
-		phy_set_mode(glue->phy, PHY_MODE_INVALID);
+		if (glue->phy)
+			phy_set_mode(glue->phy, PHY_MODE_INVALID);
 
 		/* wait */
 		mdelay(5);
@@ -491,7 +492,8 @@ static void do_host_work(struct work_struct *data)
 		musb_writeb(mtk_musb->mregs,
 				MUSB_DEVCTL, (devctl | MUSB_DEVCTL_SESSION));
 
-		phy_set_mode(glue->phy, PHY_MODE_USB_HOST);
+		if (glue->phy)
+			phy_set_mode(glue->phy, PHY_MODE_USB_HOST);
 
 		musb_start(mtk_musb);
 
@@ -520,7 +522,8 @@ static void do_host_work(struct work_struct *data)
 			__pm_relax(mtk_musb->usb_lock);
 
 		/* for no VBUS sensing IP */
-		phy_set_mode(glue->phy, PHY_MODE_INVALID);
+		if (glue->phy)
+			phy_set_mode(glue->phy, PHY_MODE_INVALID);
 
 		musb_stop(mtk_musb);
 
