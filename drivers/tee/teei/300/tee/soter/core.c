@@ -43,13 +43,18 @@ extern phys_addr_t soter_capi_pa;
 static atomic_t is_shm_pool_available = ATOMIC_INIT(0);
 static DECLARE_COMPLETION(shm_pool_registered);
 
-int teei_new_capi_init(void)
+static void soter_ensure_reserved_mem(void)
 {
 	if (!reserved_mem && soter_capi_pa) {
 		fallback_reserved_mem.base = soter_capi_pa;
 		fallback_reserved_mem.size = SZ_2M;
 		reserved_mem = &fallback_reserved_mem;
 	}
+}
+
+int teei_new_capi_init(void)
+{
+	soter_ensure_reserved_mem();
 	if (reserved_mem) {
 		int ret = soter_register_shm_pool(
 				reserved_mem->base, reserved_mem->size);
@@ -239,9 +244,13 @@ static int __init soter_driver_init(void)
 		goto err;
 	}
 
+	soter_ensure_reserved_mem();
 	pool = soter_config_shm_memremap(&memremaped_shm);
-	if (IS_ERR(pool))
-		return PTR_ERR(pool);
+	if (IS_ERR(pool)) {
+		rc = PTR_ERR(pool);
+		pool = NULL;
+		goto err;
+	}
 	soter_priv->pool = pool;
 	soter_priv->memremaped_shm = memremaped_shm;
 
