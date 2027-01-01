@@ -1045,9 +1045,6 @@ static int init_teei_framework(void)
 	if (soter_error_flag == 1)
 		return TEEI_BOOT_ERROR_LOAD_TA_FAILED;
 
-	up(&keymaster_api_lock);
-	TEEI_BOOT_FOOTPRINT("TEEI BOOT Keymaster Unlocked");
-
 	teei_config_flag = 1;
 	complete(&global_down_lock);
 #ifdef CONFIG_MICROTRUST_FP_DRIVER
@@ -1147,6 +1144,9 @@ static long teei_config_ioctl(struct file *file,
 			param.flag = teei_flags;
 
 			TEEI_BOOT_FOOTPRINT("TEEI end of load driver TAs");
+
+			up(&keymaster_api_lock);
+			TEEI_BOOT_FOOTPRINT("TEEI BOOT Keymaster Unlocked");
 
 			res = copy_to_user((void *)arg, &param,
 					sizeof(struct init_param));

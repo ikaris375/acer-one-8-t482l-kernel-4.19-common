@@ -20,6 +20,7 @@
 #include <linux/errno.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
+#include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/cdev.h>
 #include <linux/io.h>
@@ -83,26 +84,40 @@ static long keymaster_ioctl(struct file *filp,
 	case CMD_KM_MEM_CLEAR:
 		IMSG_DEBUG("microtrust keymaster mem clear.\n");
 		break;
-	case CMD_KM_MEM_SEND:
+	case CMD_KM_MEM_SEND: {
+		int km_ret;
+		int retry;
+
 		if (!keymaster_buff_addr) {
 			IMSG_ERROR("keymaster fp_buiff_addr is invalid!.\n");
 			up(&keymaster_api_lock);
 			return -EFAULT;
 		}
-		memset((void *)keymaster_buff_addr, 0, KEYMASTER_SIZE);
+		for (retry = 0; retry < 20; retry++) {
+			memset((void *)keymaster_buff_addr, 0, KEYMASTER_SIZE);
 
-		if (copy_from_user((void *)keymaster_buff_addr, (void *)arg,
-			KEYMASTER_SIZE)) {
-			IMSG_ERROR("keymaster copy from user failed.\n");
-			up(&keymaster_api_lock);
-			return -EFAULT;
+			if (copy_from_user((void *)keymaster_buff_addr, (void *)arg,
+				KEYMASTER_SIZE)) {
+				IMSG_ERROR("keymaster copy from user failed.\n");
+				up(&keymaster_api_lock);
+				return -EFAULT;
+			}
+			km_ret = send_keymaster_command((void *)keymaster_buff_addr,
+				KEYMASTER_SIZE);
+			if (km_ret != (int)0xffff0008 && km_ret != -65528)
+				break;
+			msleep(50);
 		}
-		if (send_keymaster_command((void *)keymaster_buff_addr,
-		KEYMASTER_SIZE)) {
+		if (km_ret) {
+			pr_err("[ut_km] send_keymaster_command failed ret=%d (0x%x) after %d retries\n",
+				km_ret, km_ret, retry);
 			IMSG_ERROR("keymaster transfer_data failed.\n");
 			up(&keymaster_api_lock);
 			return -EFAULT;
 		}
+		if (retry > 0)
+			pr_info("[ut_km] send_keymaster_command succeeded after %d retries\n",
+				retry);
 		if (copy_to_user((void *)arg,
 			(void *)keymaster_buff_addr, KEYMASTER_SIZE)) {
 			IMSG_ERROR("keymaster copy from user failed.\n");
@@ -111,6 +126,7 @@ static long keymaster_ioctl(struct file *filp,
 		}
 
 		break;
+	}
 	case CMD_KM_NOTIFY_UTD:
 		complete(&boot_decryto_lock);
 		break;
