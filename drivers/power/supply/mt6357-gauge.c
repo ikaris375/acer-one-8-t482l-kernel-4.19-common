@@ -3167,11 +3167,18 @@ static struct iio_channel *mt6357_gauge_get_iio(struct device *dev,
 
 static int mt6357_gauge_probe(struct platform_device *pdev)
 {
+	struct mt6397_chip *chip;
 	struct mtk_gauge *gauge;
 	int ret;
 	struct iio_channel *chan_bat_temp;
 
 	bm_err("%s: starts\n", __func__);
+
+	chip = pdev->dev.parent ? dev_get_drvdata(pdev->dev.parent) : NULL;
+	if (!chip || !chip->regmap) {
+		bm_err("%s: no parent mt6397_chip, skipping\n", __func__);
+		return -ENODEV;
+	}
 
 	chan_bat_temp = mt6357_gauge_get_iio(
 		&pdev->dev, "pmic_battery_temp");
@@ -3184,8 +3191,7 @@ static int mt6357_gauge_probe(struct platform_device *pdev)
 	if (!gauge)
 		return -ENOMEM;
 
-	gauge->chip = (struct mt6397_chip *)dev_get_drvdata(
-		pdev->dev.parent);
+	gauge->chip = chip;
 	gauge->regmap = gauge->chip->regmap;
 	dev_set_drvdata(&pdev->dev, gauge);
 	gauge->pdev = pdev;
