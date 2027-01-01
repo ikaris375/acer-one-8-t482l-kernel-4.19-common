@@ -589,11 +589,13 @@ static int mt6397_probe(struct platform_device *pdev)
 	case MT6357_CHIP_ID:
 	case MT6358_CHIP_ID:
 	case MT6359_CHIP_ID:
-		ret = mt6358_ipi_init(pmic);
-		if (pmic->irq > 0)
-			ret = mt6358_irq_init(pmic);
+		if (!of_device_is_compatible(pdev->dev.of_node,
+					     "mediatek,mt_pmic"))
+			ret = mt6358_ipi_init(pmic);
 		else
 			ret = 0;
+		if (!ret && pmic->irq > 0)
+			ret = mt6358_irq_init(pmic);
 		break;
 
 	case MT6323_CHIP_ID:
