@@ -3155,6 +3155,16 @@ int bat_create_netlink(struct platform_device *pdev)
 }
 
 
+static struct iio_channel *mt6357_gauge_get_iio(struct device *dev,
+						const char *name)
+{
+	struct iio_channel *chan = devm_iio_channel_get(dev, name);
+
+	if (IS_ERR(chan))
+		chan = iio_channel_get(NULL, name);
+	return chan;
+}
+
 static int mt6357_gauge_probe(struct platform_device *pdev)
 {
 	struct mtk_gauge *gauge;
@@ -3163,7 +3173,7 @@ static int mt6357_gauge_probe(struct platform_device *pdev)
 
 	bm_err("%s: starts\n", __func__);
 
-	chan_bat_temp = devm_iio_channel_get(
+	chan_bat_temp = mt6357_gauge_get_iio(
 		&pdev->dev, "pmic_battery_temp");
 	if (IS_ERR(chan_bat_temp)) {
 		bm_err("%s requests probe deferral\n", __func__);
@@ -3188,28 +3198,23 @@ static int mt6357_gauge_probe(struct platform_device *pdev)
 	gauge->irq_no[NAFG_IRQ] = platform_get_irq_byname(pdev, "NAFG");
 	gauge->irq_no[ZCV_IRQ] = platform_get_irq_byname(pdev, "ZCV");
 
-	gauge->chan_bat_temp = devm_iio_channel_get(
-		&pdev->dev, "pmic_battery_temp");
-	if (IS_ERR(gauge->chan_bat_temp)) {
-		ret = PTR_ERR(gauge->chan_bat_temp);
-		bm_err("pmic_battery_temp auxadc get fail, ret=%d\n", ret);
-	}
+	gauge->chan_bat_temp = chan_bat_temp;
 
-	gauge->chan_bat_voltage = devm_iio_channel_get(
+	gauge->chan_bat_voltage = mt6357_gauge_get_iio(
 		&pdev->dev, "pmic_battery_voltage");
 	if (IS_ERR(gauge->chan_bat_voltage)) {
 		ret = PTR_ERR(gauge->chan_bat_voltage);
 		bm_err("chan_bat_voltage auxadc get fail, ret=%d\n", ret);
 	}
 
-	gauge->chan_bif = devm_iio_channel_get(
+	gauge->chan_bif = mt6357_gauge_get_iio(
 		&pdev->dev, "pmic_bif_voltage");
 	if (IS_ERR(gauge->chan_bif)) {
 		ret = PTR_ERR(gauge->chan_bif);
 		bm_err("pmic_bif_voltage auxadc get fail, ret=%d\n", ret);
 	}
 
-	gauge->chan_ptim_bat_voltage = devm_iio_channel_get(
+	gauge->chan_ptim_bat_voltage = mt6357_gauge_get_iio(
 		&pdev->dev, "pmic_ptim_voltage");
 	if (IS_ERR(gauge->chan_ptim_bat_voltage)) {
 		ret = PTR_ERR(gauge->chan_ptim_bat_voltage);
@@ -3217,7 +3222,7 @@ static int mt6357_gauge_probe(struct platform_device *pdev)
 			ret);
 	}
 
-	gauge->chan_ptim_r = devm_iio_channel_get(
+	gauge->chan_ptim_r = mt6357_gauge_get_iio(
 		&pdev->dev, "pmic_ptim_r");
 	if (IS_ERR(gauge->chan_ptim_r)) {
 		ret = PTR_ERR(gauge->chan_ptim_r);
