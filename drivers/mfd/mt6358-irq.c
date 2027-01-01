@@ -194,8 +194,16 @@ static void mt6358_irq_sp_handler(struct mt6397_chip *chip,
 			}
 			log_threaded_irq_wakeup_reason(virq, chip->irq);
 #endif
-			if (virq)
+			if (virq) {
 				handle_nested_irq(virq);
+			} else {
+				unsigned int en_reg = irqd->pmic_ints[top_gp].en_reg +
+					irqd->pmic_ints[top_gp].en_reg_shift * i;
+
+				regmap_update_bits(chip->regmap, en_reg, BIT(j), 0);
+				irqd->enable_hwirq[hwirq] = false;
+				irqd->cache_hwirq[hwirq] = false;
+			}
 		}
 
 		regmap_write(chip->regmap, sta_reg, irq_status);
