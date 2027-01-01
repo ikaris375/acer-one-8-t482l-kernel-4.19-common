@@ -7,6 +7,8 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/iio/iio.h>
+#include <linux/iio/driver.h>
+#include <linux/iio/machine.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/mfd/mt6357/registers.h>
@@ -1169,6 +1171,87 @@ static int auxadc_get_data_from_dt(struct mt635x_auxadc_device *adc_dev,
 	return 0;
 }
 
+struct mt635x_default_chan {
+	unsigned int channel;
+	unsigned char r_ratio0;
+	unsigned char r_ratio1;
+	unsigned short avg_num;
+};
+
+static const struct mt635x_default_chan mt6357_default_chans[] = {
+	{ AUXADC_BATADC, 3, 1, 128 },
+	{ AUXADC_ISENSE, 3, 1, 128 },
+	{ AUXADC_VCDT, AUXADC_DEF_R_RATIO, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_BAT_TEMP, 1, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_CHIP_TEMP, AUXADC_DEF_R_RATIO, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_VCORE_TEMP, AUXADC_DEF_R_RATIO, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_VPROC_TEMP, AUXADC_DEF_R_RATIO, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_ACCDET, AUXADC_DEF_R_RATIO, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_TSX_TEMP, AUXADC_DEF_R_RATIO, 1, 128 },
+	{ AUXADC_HPOFS_CAL, AUXADC_DEF_R_RATIO, 1, 256 },
+	{ AUXADC_DCXO_TEMP, AUXADC_DEF_R_RATIO, 1, 16 },
+	{ AUXADC_VBIF, 1, 1, AUXADC_DEF_AVG_NUM },
+	{ AUXADC_IMP, 3, 1, 128 },
+	{ AUXADC_IMIX_R, AUXADC_DEF_R_RATIO, 1, AUXADC_DEF_AVG_NUM },
+};
+
+static struct iio_map mt6357_default_maps[] = {
+	IIO_MAP("HPOFS_CAL", "mt6357-sound", "pmic_codec"),
+	IIO_MAP("ACCDET", "mt6357-sound", "pmic_accdet"),
+	IIO_MAP("BAT_TEMP", "mt6357-gauge", "pmic_battery_temp"),
+	IIO_MAP("ISENSE", "mt6357-gauge", "pmic_battery_voltage"),
+	IIO_MAP("VBIF", "mt6357-gauge", "pmic_bif_voltage"),
+	IIO_MAP("IMP", "mt6357-gauge", "pmic_ptim_voltage"),
+	IIO_MAP("IMIX_R", "mt6357-gauge", "pmic_ptim_r"),
+	IIO_MAP("VCDT", "mt6357-charger-type-detection", "pmic_vbus"),
+	IIO_MAP("ACCDET", "mt635x-accdet", "pmic_accdet"),
+	{}
+};
+
+static int auxadc_init_default_mt6357(struct mt635x_auxadc_device *adc_dev)
+{
+	struct iio_chan_spec *iio_chan;
+	unsigned int i;
+
+	adc_dev->nchannels = ARRAY_SIZE(mt6357_default_chans);
+	adc_dev->iio_chans = devm_kcalloc(adc_dev->dev, adc_dev->nchannels,
+		sizeof(*adc_dev->iio_chans), GFP_KERNEL);
+	if (!adc_dev->iio_chans)
+		return -ENOMEM;
+
+	iio_chan = adc_dev->iio_chans;
+	for (i = 0; i < adc_dev->nchannels; i++) {
+		unsigned int channel = mt6357_default_chans[i].channel;
+
+		if (channel == AUXADC_IMIX_R) {
+			adc_dev->imix_r = 0;
+			auxadc_cali_imix_r(adc_dev);
+		} else {
+			auxadc_chans[channel].r_ratio[0] =
+				mt6357_default_chans[i].r_ratio0;
+			auxadc_chans[channel].r_ratio[1] =
+				mt6357_default_chans[i].r_ratio1;
+			auxadc_chans[channel].avg_num =
+				mt6357_default_chans[i].avg_num;
+		}
+		if (auxadc_chans[channel].has_regs) {
+			auxadc_chans[channel].regs =
+				&adc_dev->info->regs_tbl[channel];
+		}
+
+		iio_chan->channel = channel;
+		iio_chan->datasheet_name = auxadc_chans[channel].ch_name;
+		iio_chan->extend_name = auxadc_chans[channel].ch_name;
+		iio_chan->info_mask_separate = auxadc_chans[channel].info_mask;
+		iio_chan->type = auxadc_chans[channel].type;
+		iio_chan->indexed = 1;
+		iio_chan->address = i;
+		iio_chan++;
+	}
+
+	return 0;
+}
+
 static int auxadc_parse_dt(struct mt635x_auxadc_device *adc_dev,
 			   struct device_node *node)
 {
@@ -1177,9 +1260,15 @@ static int auxadc_parse_dt(struct mt635x_auxadc_device *adc_dev,
 	unsigned int channel = 0, index = 0;
 	int ret;
 
-	adc_dev->nchannels = of_get_available_child_count(node);
-	if (!adc_dev->nchannels)
+	adc_dev->nchannels = node ? of_get_available_child_count(node) : 0;
+	if (!adc_dev->nchannels) {
+		if (adc_dev->info == &mt6357_info) {
+			dev_info(adc_dev->dev,
+				 "no auxadc DT child nodes; using mt6357 defaults\n");
+			return auxadc_init_default_mt6357(adc_dev);
+		}
 		return -EINVAL;
+	}
 
 	adc_dev->iio_chans = devm_kcalloc(adc_dev->dev, adc_dev->nchannels,
 		sizeof(*adc_dev->iio_chans), GFP_KERNEL);
@@ -1249,6 +1338,14 @@ static int mt635x_auxadc_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_notice(&pdev->dev, "failed to register iio device!\n");
 		return ret;
+	}
+	if ((!node || !of_get_available_child_count(node)) &&
+	    adc_dev->info == &mt6357_info) {
+		ret = iio_map_array_register(indio_dev, mt6357_default_maps);
+		if (ret < 0)
+			dev_notice(&pdev->dev,
+				   "failed to register mt6357 default iio map: %d\n",
+				   ret);
 	}
 	register_syscore_ops(&auxadc_syscore_ops);
 #if AUXADC_DEBUG

@@ -5934,10 +5934,15 @@ static int read_efuse_hp_impedance_current_calibration(void)
 	efuse_val = Ana_Get_Reg(OTP_CON12);
 	pr_info("%s(), efuse = 0x%x\n", __func__, efuse_val);
 #else
-	ret = nvmem_device_read(mCodec_priv->hp_efuse, 0xae, 2, &efuse_val);
-	if (ret < 0) {
-		dev_err(mCodec_priv->dev, "%s(), efuse read fail: %d\n",
-			__func__, ret);
+	if (mCodec_priv->hp_efuse) {
+		ret = nvmem_device_read(mCodec_priv->hp_efuse, 0xae, 2,
+					&efuse_val);
+		if (ret < 0) {
+			dev_err(mCodec_priv->dev, "%s(), efuse read fail: %d\n",
+				__func__, ret);
+			efuse_val = 0;
+		}
+	} else {
 		efuse_val = 0;
 	}
 #endif
@@ -6115,10 +6120,15 @@ static int mtk_codec_dev_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_PMIC_WRAP)
 	pwrap_node = of_parse_phandle(pdev->dev.of_node,
 				      "mediatek,pwrap-regmap", 0);
-	if (!pwrap_node)
-		return -ENODEV;
+	if (pwrap_node) {
+		mCodec_priv->regmap = pwrap_node_to_regmap(pwrap_node);
+	} else {
+		struct mt6397_chip *mt6397 = dev_get_drvdata(pdev->dev.parent);
 
-	mCodec_priv->regmap = pwrap_node_to_regmap(pwrap_node);
+		if (!mt6397 || !mt6397->regmap)
+			return -ENODEV;
+		mCodec_priv->regmap = mt6397->regmap;
+	}
 #else
 	mCodec_priv->regmap = mt6397->regmap;
 #endif
@@ -6130,10 +6140,17 @@ static int mtk_codec_dev_probe(struct platform_device *pdev)
 						      "pmic-hp-efuse");
 	ret = PTR_ERR_OR_ZERO(mCodec_priv->hp_efuse);
 	if (ret) {
-		if (ret != -EPROBE_DEFER)
-			dev_err(&pdev->dev, "Error: Get efuse failed (%d)\n",
-				ret);
-		return ret;
+		if (ret == -ENOENT || ret == -ENODEV) {
+			dev_warn(&pdev->dev,
+				 "pmic-hp-efuse not in DT (%d); using efuse_val=0\n",
+				 ret);
+			mCodec_priv->hp_efuse = NULL;
+		} else {
+			if (ret != -EPROBE_DEFER)
+				dev_err(&pdev->dev, "Error: Get efuse failed (%d)\n",
+					ret);
+			return ret;
+		}
 	}
 #endif
 	dev_set_drvdata(&pdev->dev, mCodec_priv);

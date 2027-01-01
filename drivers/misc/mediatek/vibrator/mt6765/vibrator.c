@@ -25,28 +25,30 @@ struct vibrator_hw *pvib_cust;
 
 #define OC_INTR_INIT_DELAY      (3)
 
-void vibr_Enable_HW(void)
+void vibr_Enable_HW(struct regulator *reg)
 {
-#ifdef CONFIG_MTK_PMIC_CHIP_MT6357
-	if (regulator_enable(reg))
+	if (reg && regulator_enable(reg))
 		pr_notice("set vibr_reg enable failed!\n");
-#endif
 	mdelay(OC_INTR_INIT_DELAY);
+#ifdef CONFIG_MTK_PMIC_NEW_ARCH
 	pmic_enable_interrupt(INT_VIBR_OC, 1, "vibr");
+#endif
 }
 
-void vibr_Disable_HW(void)
+void vibr_Disable_HW(struct regulator *reg)
 {
+#ifdef CONFIG_MTK_PMIC_NEW_ARCH
 	pmic_enable_interrupt(INT_VIBR_OC, 0, "vibr");
-#ifdef CONFIG_MTK_PMIC_CHIP_MT6357
-	if (regulator_disable(reg))
-		pr_notice("set vibr_reg enable failed!\n");
 #endif
+	if (reg && regulator_disable(reg))
+		pr_notice("set vibr_reg disable failed!\n");
 }
 
 void init_vibr_oc_handler(void (*vibr_oc_func)(void))
 {
+#ifdef CONFIG_MTK_PMIC_NEW_ARCH
 	pmic_register_interrupt_callback(INT_VIBR_OC, vibr_oc_func);
+#endif
 }
 
 /******************************************
