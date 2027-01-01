@@ -28,6 +28,8 @@ Plan updated: focus on getting the common 4.19.325 kernel (`e92e0d1ef`, which in
     - `drivers/iio/adc/mt635x-auxadc.c`: added default `mt6357` channel definitions and `iio_map_array_register(mt6357_default_maps)` fallback when DT child nodes are absent.
     - `sound/soc/mediatek/codec/mt6357/mtk-soc-codec-6357.c`: fall back to parent `mt6397->regmap` when `mediatek,pwrap-regmap` is absent and treat missing `pmic-hp-efuse` (`-ENOENT`/`-ENODEV`) as `efuse_val=0`.
     - `drivers/misc/mediatek/vibrator/Makefile` + `arch/arm64/configs/acer_t482l_defconfig`: mapped `CONFIG_MACH_MT6761` to `vibrator/mt6765/` and enabled `CONFIG_MTK_VIBRATOR=y` and `CONFIG_MTK_BATTERY=y`.
+  - **Test #72 result (`logs-test72-TI5Kg6T1`, `fd096ae78`):** `vendor.vibrator-1-0` stayed up and `mt6357-sound` reached the `pmic-hp-efuse` fallback, but `mt635x-auxadc` still failed (`ret=-22`) because `of_device_get_match_data(&pdev->dev)` returned `NULL` when `pdev->dev.of_node` was `NULL`, leaving `mt6357-gauge` deferred (`Couldn't get bat_psy`), `vendor.audio-hal-2-0` segfaulting, and the tablet turning off at `~31 s`.
+  - **Fix for `#73`:** Set `adc_dev->info = &mt6357_info` in `mt635x_auxadc_probe()` when `adc_dev->info == NULL` and `chip->chip_id == MT6357_CHIP_ID`.
   - **Test #71 PMIC regmap fix:** Skipped `mt6358_ipi_init(pmic)` when `mt-pmic` matches `"mediatek,mt_pmic"` in `drivers/mfd/mt6397-core.c`, keeping `pwrap`'s direct `regmap`. Building `#71`.
 
 ## Historical checkpoint, 2026-12-30, LOS 23 candidate #57

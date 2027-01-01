@@ -1320,6 +1320,8 @@ static int mt635x_auxadc_probe(struct platform_device *pdev)
 	mutex_init(&adc_dev->lock);
 	device_init_wakeup(&pdev->dev, true);
 	adc_dev->info = of_device_get_match_data(&pdev->dev);
+	if (!adc_dev->info && chip->chip_id == MT6357_CHIP_ID)
+		adc_dev->info = &mt6357_info;
 
 	ret = auxadc_parse_dt(adc_dev, node);
 	if (ret < 0) {
