@@ -11,6 +11,9 @@
 # GNU General Public License for more details.
 
 obj-y += tee.o
+tee-objs += tee_core.o
+tee-objs += tee_shm.o
+tee-objs += tee_shm_pool.o
 tee-objs += tee_client_api.o
 
 ifeq ($(CONFIG_MICROTRUST_TEST_DRIVERS),y)
