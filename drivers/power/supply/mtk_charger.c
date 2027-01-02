@@ -2144,6 +2144,8 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	info->bat_psy = devm_power_supply_get_by_phandle(&pdev->dev,
 		"gauge");
 	if (IS_ERR_OR_NULL(info->bat_psy))
+		info->bat_psy = power_supply_get_by_name("battery");
+	if (IS_ERR_OR_NULL(info->bat_psy))
 		chr_err("%s: devm power fail to get bat_psy\n", __func__);
 
 	if (IS_ERR(info->psy1))

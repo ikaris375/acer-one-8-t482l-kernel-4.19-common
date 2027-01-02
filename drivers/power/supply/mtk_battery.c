@@ -83,7 +83,12 @@ void enable_gauge_irq(struct mtk_gauge *gauge,
 	if (irq >= GAUGE_IRQ_MAX)
 		return;
 
+	if (gauge->irq_no[irq] <= 0)
+		return;
+
 	desc = irq_to_desc(gauge->irq_no[irq]);
+	if (!desc)
+		return;
 	bm_err("%s irq_no:%d:%d depth:%d\n",
 		__func__, irq, gauge->irq_no[irq],
 		desc->depth);
@@ -99,10 +104,12 @@ void disable_gauge_irq(struct mtk_gauge *gauge,
 	if (irq >= GAUGE_IRQ_MAX)
 		return;
 
-	if (gauge->irq_no[irq] == 0)
+	if (gauge->irq_no[irq] <= 0)
 		return;
 
 	desc = irq_to_desc(gauge->irq_no[irq]);
+	if (!desc)
+		return;
 	bm_err("%s irq_no:%d:%d depth:%d\n",
 		__func__, irq, gauge->irq_no[irq],
 		desc->depth);
@@ -285,10 +292,22 @@ static int battery_psy_get_property(struct power_supply *psy,
 			break;
 		}
 
-		if (gm->fixed_uisoc != 0xffff)
+		if (gm->fixed_uisoc != 0xffff) {
 			val->intval = gm->fixed_uisoc;
-		else
+		} else if (bs_data->bat_capacity >= 0) {
 			val->intval = bs_data->bat_capacity;
+		} else {
+			int vbat = gauge_get_int_property(
+				GAUGE_PROP_BATTERY_VOLTAGE);
+
+			if (vbat <= 3400)
+				val->intval = 1;
+			else if (vbat >= 4200)
+				val->intval = 100;
+			else
+				val->intval = clamp_val((vbat - 3400) * 100 / 800,
+							1, 100);
+		}
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		val->intval =

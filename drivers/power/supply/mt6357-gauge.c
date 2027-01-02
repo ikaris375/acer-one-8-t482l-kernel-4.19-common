@@ -3279,6 +3279,13 @@ static int mt6357_gauge_remove(struct platform_device *pdev)
 
 MODULE_DEVICE_TABLE(of, mt6357_gauge_of_match);
 
+static const struct platform_device_id mt6357_gauge_id[] = {
+	{ "mt6357-gauge", 0 },
+	{ "mt6357_gauge", 0 },
+	{ },
+};
+MODULE_DEVICE_TABLE(platform, mt6357_gauge_id);
+
 static struct platform_driver mt6357_gauge_driver = {
 	.probe = mt6357_gauge_probe,
 	.remove = mt6357_gauge_remove,
@@ -3289,6 +3296,7 @@ static struct platform_driver mt6357_gauge_driver = {
 		.name = "mt6357_gauge",
 		.of_match_table = mt6357_gauge_of_match,
 		},
+	.id_table = mt6357_gauge_id,
 };
 
 static int __init mt6357_gauge_init(void)

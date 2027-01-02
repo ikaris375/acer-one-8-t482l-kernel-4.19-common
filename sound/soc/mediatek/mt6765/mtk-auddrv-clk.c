@@ -144,6 +144,7 @@ struct audio_clock_attr {
 	bool clk_prepare;
 	bool clk_status;
 	struct clk *clock;
+	bool clk_enabled;
 };
 
 static struct audio_clock_attr aud_clks[CLOCK_NUM] = {
@@ -179,7 +180,7 @@ static int apll1_mux_setting(bool enable);
 static int apll2_mux_setting(bool enable);
 
 #if !defined(CONFIG_FPGA_EARLY_PORTING)
-static int aud_clk_enable(const struct audio_clock_attr *clk)
+static int aud_clk_enable(struct audio_clock_attr *clk)
 {
 	int ret;
 
@@ -191,12 +192,21 @@ static int aud_clk_enable(const struct audio_clock_attr *clk)
 				 clk->name, ret);
 			return -EPERM;
 		}
+		clk->clk_enabled = true;
 	} else {
 		pr_debug("%s(), clk %s, not prepared\n", __func__, clk->name);
 		return -EINVAL;
 	}
 
 	return 0;
+}
+
+static void aud_clk_disable(struct audio_clock_attr *clk)
+{
+	if (clk->clk_prepare && clk->clk_enabled) {
+		clk_disable(clk->clock);
+		clk->clk_enabled = false;
+	}
 }
 #endif
 int AudDrv_Clk_probe(void *dev)
@@ -569,30 +579,23 @@ void AudDrv_Clk_Off(void)
 	if (Aud_AFE_Clk_cntr == 0) {
 		/* Disable AFE clock */
 #ifdef PM_MANAGER_API
-		if (aud_clks[CLOCK_MTKAIF_26M_CLK].clk_prepare)
-			clk_disable(aud_clks[CLOCK_MTKAIF_26M_CLK].clock);
+		aud_clk_disable(&aud_clks[CLOCK_MTKAIF_26M_CLK]);
 		/* Make sure all IRQ status is cleared */
 		Afe_Set_Reg(AFE_IRQ_MCU_CLR, 0xffff, 0xffff);
 		Afe_Set_Reg(AFE_IRQ_MCU_CLR, 0xffff, 0xffff);
 
-		if (aud_clks[CLOCK_AFE].clk_prepare)
-			clk_disable(aud_clks[CLOCK_AFE].clock);
+		aud_clk_disable(&aud_clks[CLOCK_AFE]);
 
-		if (aud_clks[CLOCK_DAC].clk_prepare)
-			clk_disable(aud_clks[CLOCK_DAC].clock);
+		aud_clk_disable(&aud_clks[CLOCK_DAC]);
 
-		if (aud_clks[CLOCK_DAC_PREDIS].clk_prepare)
-			clk_disable(aud_clks[CLOCK_DAC_PREDIS].clock);
+		aud_clk_disable(&aud_clks[CLOCK_DAC_PREDIS]);
 
 		AudDrv_AUDINTBUS_Sel(0);
-		if (aud_clks[CLOCK_MUX_AUDIOINTBUS].clk_prepare)
-			clk_disable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock);
+		aud_clk_disable(&aud_clks[CLOCK_MUX_AUDIOINTBUS]);
 
-		if (aud_clks[CLOCK_MUX_AUDIO].clk_prepare)
-			clk_disable(aud_clks[CLOCK_MUX_AUDIO].clock);
+		aud_clk_disable(&aud_clks[CLOCK_MUX_AUDIO]);
 
-		if (aud_clks[CLOCK_INFRA_SYS_AUDIO].clk_prepare)
-			clk_disable(aud_clks[CLOCK_INFRA_SYS_AUDIO].clock);
+		aud_clk_disable(&aud_clks[CLOCK_INFRA_SYS_AUDIO]);
 #ifdef MT6739_scp
 		if (aud_clks[CLOCK_SCP_SYS_AUD].clk_status)
 			clk_disable_unprepare(

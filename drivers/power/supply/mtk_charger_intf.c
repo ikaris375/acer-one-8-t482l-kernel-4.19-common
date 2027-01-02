@@ -65,19 +65,26 @@
 extern int get_docking_status(void);
 #endif
 
-int get_uisoc(struct mtk_charger *info)
+static struct power_supply *mtk_charger_get_bat_psy(struct mtk_charger *info)
 {
-	union power_supply_propval prop;
-	struct power_supply *bat_psy = NULL;
-	int ret;
-
-	bat_psy = info->bat_psy;
+	struct power_supply *bat_psy = info->bat_psy;
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s retry to get bat_psy\n", __func__);
 		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
+		if (IS_ERR_OR_NULL(bat_psy))
+			bat_psy = power_supply_get_by_name("battery");
 		info->bat_psy = bat_psy;
 	}
+
+	return bat_psy;
+}
+
+int get_uisoc(struct mtk_charger *info)
+{
+	union power_supply_propval prop;
+	struct power_supply *bat_psy = mtk_charger_get_bat_psy(info);
+	int ret;
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s Couldn't get bat_psy\n", __func__);
@@ -96,16 +103,8 @@ int get_uisoc(struct mtk_charger *info)
 int get_battery_voltage(struct mtk_charger *info)
 {
 	union power_supply_propval prop;
-	struct power_supply *bat_psy = NULL;
+	struct power_supply *bat_psy = mtk_charger_get_bat_psy(info);
 	int ret;
-
-	bat_psy = info->bat_psy;
-
-	if (bat_psy == NULL || IS_ERR(bat_psy)) {
-		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
-		info->bat_psy = bat_psy;
-	}
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s Couldn't get bat_psy\n", __func__);
@@ -124,16 +123,8 @@ int get_battery_voltage(struct mtk_charger *info)
 int get_battery_temperature(struct mtk_charger *info)
 {
 	union power_supply_propval prop;
-	struct power_supply *bat_psy = NULL;
+	struct power_supply *bat_psy = mtk_charger_get_bat_psy(info);
 	int ret;
-
-	bat_psy = info->bat_psy;
-
-	if (bat_psy == NULL || IS_ERR(bat_psy)) {
-		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
-		info->bat_psy = bat_psy;
-	}
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s Couldn't get bat_psy\n", __func__);
@@ -152,16 +143,8 @@ int get_battery_temperature(struct mtk_charger *info)
 int get_battery_current(struct mtk_charger *info)
 {
 	union power_supply_propval prop;
-	struct power_supply *bat_psy = NULL;
+	struct power_supply *bat_psy = mtk_charger_get_bat_psy(info);
 	int ret;
-
-	bat_psy = info->bat_psy;
-
-	if (bat_psy == NULL || IS_ERR(bat_psy)) {
-		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
-		info->bat_psy = bat_psy;
-	}
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s Couldn't get bat_psy\n", __func__);
@@ -234,16 +217,8 @@ int get_ibus(struct mtk_charger *info)
 bool is_battery_exist(struct mtk_charger *info)
 {
 	union power_supply_propval prop;
-	struct power_supply *bat_psy = NULL;
+	struct power_supply *bat_psy = mtk_charger_get_bat_psy(info);
 	int ret;
-
-	bat_psy = info->bat_psy;
-
-	if (bat_psy == NULL || IS_ERR(bat_psy)) {
-		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
-		info->bat_psy = bat_psy;
-	}
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s Couldn't get bat_psy\n", __func__);
